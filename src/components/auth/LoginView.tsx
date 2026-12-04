@@ -4,8 +4,8 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Check, ChevronDown, Droplet, Eye, Lock, ShieldCheck, Wrench } from "lucide-react";
-import { isSupabaseConfigured, supabase } from "@/lib/supabase";
-import { markDemoLoggedIn } from "@/lib/auth";
+import { signOut } from "@/lib/auth";
+import { LoginModals, type ModalKind } from "@/components/auth/LoginModals";
 import { ROLES, ROLE_HOME, ROLE_KEYS, type LoginRole, type RoleKey } from "@/lib/loginRoles";
 
 const ROLE_ICONS: Record<RoleKey, React.ComponentType<{ className?: string }>> = {
@@ -14,12 +14,6 @@ const ROLE_ICONS: Record<RoleKey, React.ComponentType<{ className?: string }>> =
   operator: Wrench,
   adviser: Eye,
 };
-
-// Optional: set NEXT_PUBLIC_SUPPORT_EMAIL in .env.local to enable the
-// "Request access" and "Need help?" links.
-const supportEmail = process.env.NEXT_PUBLIC_SUPPORT_EMAIL;
-const supportHref = (subject: string) =>
-  supportEmail ? `mailto:${supportEmail}?subject=${encodeURIComponent(subject)}` : "#";
 
 function BioLoopMark({ className }: { className?: string }) {
   return (
@@ -39,11 +33,6 @@ function BioLoopMark({ className }: { className?: string }) {
   );
 }
 
-interface MfaState {
-  factorId: string;
-  challengeId: string;
-}
-
 export function LoginView({ role }: { role: LoginRole }) {
   const router = useRouter();
   const RoleIcon = ROLE_ICONS[role.key];
@@ -54,7 +43,8 @@ export function LoginView({ role }: { role: LoginRole }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
-  const [mfa, setMfa] = useState<MfaState | null>(null);
+  const [modal, setModal] = useState<ModalKind>(null);
+  const [mfa, setMfa] = useState(false);
   const [code, setCode] = useState("");
   const [roleMenuOpen, setRoleMenuOpen] = useState(false);
 
@@ -62,6 +52,16 @@ export function LoginView({ role }: { role: LoginRole }) {
     router.push(ROLE_HOME[role.key]);
     router.refresh();
   };
+
+  async function post(url: string, body: unknown) {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, status: res.status, data };
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -73,104 +73,64 @@ export function LoginView({ role }: { role: LoginRole }) {
       return;
     }
 
-    // Same convention as the rest of the app: works out of the box without
-    // Supabase. In this demo mode the credentials are NOT checked.
-    const client = supabase;
-    if (!isSupabaseConfigured || !client) {
-      markDemoLoggedIn(remember);
-      goHome();
-      return;
-    }
-
     setLoading(true);
-    const { data, error: signInError } = await client.auth.signInWithPassword({
-      email: email.trim(),
-      password,
-    });
-    if (signInError || !data.user) {
-      setLoading(false);
-      setError(signInError?.message ?? "Could not sign in. Check your details and try again.");
-      return;
-    }
-
-    // The account must belong to the role of this login screen.
-    const { data: profile } = await client
-      .from("profiles")
-      .select("role")
-      .eq("id", data.user.id)
-      .maybeSingle();
-    if (!profile || profile.role !== role.key) {
-      await client.auth.signOut();
-      setLoading(false);
-      setError(`This account is not ${role.roleName === "Admin" ? "an" : "a"} ${role.roleName} account. Use the login for your role.`);
-      return;
-    }
-
-    // Two-factor: if the account has an authenticator app enrolled, ask for the code.
-    const { data: aal } = await client.auth.mfa.getAuthenticatorAssuranceLevel();
-    if (aal && aal.nextLevel === "aal2" && aal.currentLevel !== "aal2") {
-      const { data: factors } = await client.auth.mfa.listFactors();
-      const totp = factors?.totp?.[0];
-      if (totp) {
-        const { data: challenge, error: challengeError } = await client.auth.mfa.challenge({
-          factorId: totp.id,
-        });
-        if (challengeError || !challenge) {
-          await client.auth.signOut();
-          setLoading(false);
-          setError(challengeError?.message ?? "Could not start verification.");
-          return;
-        }
-        setMfa({ factorId: totp.id, challengeId: challenge.id });
-        setLoading(false);
+    try {
+      const { ok, data } = await post("/api/auth/login", {
+        email: email.trim(),
+        password,
+        role: role.key,
+        remember,
+      });
+      if (!ok) {
+        setError(
+          data.error === "wrong_role"
+            ? `This account is not ${role.roleName === "Admin" ? "an" : "a"} ${role.roleName} account. Use the login for your role.`
+            : data.error ?? "Could not sign in. Check your details and try again."
+        );
         return;
       }
+      if (data.mfaRequired) {
+        setMfa(true);
+        return;
+      }
+      goHome();
+    } catch {
+      setError("Could not reach the server. Try again.");
+    } finally {
+      setLoading(false);
     }
-
-    setLoading(false);
-    goHome();
   }
 
   async function handleVerify(e: React.FormEvent) {
     e.preventDefault();
     setError("");
-    const client = supabase;
-    if (!mfa || !client) return;
     if (!/^\d{6}$/.test(code)) {
       setError("Enter the 6-digit code from your authenticator app.");
       return;
     }
     setLoading(true);
-    const { error: verifyError } = await client.auth.mfa.verify({
-      factorId: mfa.factorId,
-      challengeId: mfa.challengeId,
-      code,
-    });
-    setLoading(false);
-    if (verifyError) {
-      setError(verifyError.message);
-      return;
+    try {
+      const { ok, status, data } = await post("/api/auth/verify", { code });
+      if (!ok) {
+        setError(data.error ?? "Verification failed.");
+        if (status === 401 && /again/i.test(data.error ?? "")) {
+          setMfa(false);
+          setCode("");
+        }
+        return;
+      }
+      goHome();
+    } catch {
+      setError("Could not reach the server. Try again.");
+    } finally {
+      setLoading(false);
     }
-    goHome();
   }
 
-  async function handleForgotPassword() {
+  function handleForgotPassword() {
     setError("");
     setInfo("");
-    if (!email.trim()) {
-      setError("Enter your email first, then tap Forgot password.");
-      return;
-    }
-    const client = supabase;
-    if (!isSupabaseConfigured || !client) {
-      setInfo("Password reset needs Supabase. Connect it in .env.local first.");
-      return;
-    }
-    const { error: resetError } = await client.auth.resetPasswordForEmail(email.trim(), {
-      redirectTo: `${window.location.origin}/login/${role.key}`,
-    });
-    if (resetError) setError(resetError.message);
-    else setInfo("If that email has an account, a reset link is on its way.");
+    setModal("forgot");
   }
 
   const inputClass =
@@ -235,12 +195,13 @@ export function LoginView({ role }: { role: LoginRole }) {
             </div>
             <span className="text-lg font-extrabold">BioLoop</span>
           </div>
-          <a
-            href={supportHref("BioLoop login help")}
+          <button
+            type="button"
+            onClick={() => setModal("help")}
             className="text-sm font-bold text-[#14452f] hover:underline"
           >
             Need help?
-          </a>
+          </button>
         </div>
 
         <div className="flex flex-1 items-start justify-center px-6 pb-12 pt-4 lg:pt-12">
@@ -313,11 +274,6 @@ export function LoginView({ role }: { role: LoginRole }) {
                   <p role="alert" className="mt-4 text-sm font-medium text-[#b3261e]">{error}</p>
                 )}
                 {info && <p role="status" className="mt-4 text-sm font-medium text-[#14452f]">{info}</p>}
-                {!isSupabaseConfigured && (
-                  <p className="mt-4 rounded-xl bg-[#fbefc7] px-3.5 py-2.5 text-xs leading-[1.4] text-[#7a5a00]">
-                    Demo mode: Supabase is not connected, so your details are not checked.
-                  </p>
-                )}
 
                 <button
                   type="submit"
@@ -352,8 +308,8 @@ export function LoginView({ role }: { role: LoginRole }) {
                 <button
                   type="button"
                   onClick={async () => {
-                    await supabase?.auth.signOut();
-                    setMfa(null);
+                    await signOut();
+                    setMfa(false);
                     setCode("");
                     setError("");
                   }}
@@ -366,19 +322,21 @@ export function LoginView({ role }: { role: LoginRole }) {
 
             <div className="relative mt-5 flex items-center justify-between border-t border-[#e3e9e5] pt-4 text-[13px]">
               {role.allowRequestAccess ? (
-                <a
-                  href={supportHref(`BioLoop access request (${role.roleName})`)}
+                <button
+                  type="button"
+                  onClick={() => setModal("access")}
                   className="font-bold text-[#14452f] hover:underline"
                 >
                   Request access
-                </a>
+                </button>
               ) : (
-                <a
-                  href={supportHref("BioLoop admin account")}
+                <button
+                  type="button"
+                  onClick={() => setModal("help")}
                   className="text-[#5c6b63] hover:underline"
                 >
                   Contact the system owner
-                </a>
+                </button>
               )}
 
               <div>
@@ -399,6 +357,7 @@ export function LoginView({ role }: { role: LoginRole }) {
                         <li key={k}>
                           <Link
                             href={`/login/${k}`}
+                            onClick={() => setRoleMenuOpen(false)}
                             className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-semibold text-[#0f1f17] hover:bg-[#f0f3f1]"
                           >
                             <Icon className="h-4 w-4 text-[#14452f]" />
@@ -414,6 +373,7 @@ export function LoginView({ role }: { role: LoginRole }) {
           </div>
         </div>
       </section>
+      <LoginModals kind={modal} setKind={setModal} role={role} defaultEmail={email} />
     </main>
   );
 }

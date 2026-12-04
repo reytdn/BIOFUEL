@@ -1,30 +1,29 @@
-import { isSupabaseConfigured, supabase } from "@/lib/supabase";
+import type { RoleKey } from "@/lib/loginRoles";
 
-// Demo mode (no Supabase): a flag stands in for a real session.
-const DEMO_KEY = "bioloop-demo-auth";
+export interface SessionUser {
+  email: string;
+  fullName: string;
+  role: RoleKey;
+}
 
-export function markDemoLoggedIn(remember: boolean) {
+/** Asks the server who is signed in (session cookie is httpOnly, so JS can't read it). */
+export async function getSessionUser(): Promise<SessionUser | null> {
   try {
-    (remember ? localStorage : sessionStorage).setItem(DEMO_KEY, "1");
-  } catch {}
+    const res = await fetch("/api/auth/me", { cache: "no-store" });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data.user ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export async function hasSession(): Promise<boolean> {
-  if (isSupabaseConfigured && supabase) {
-    const { data } = await supabase.auth.getSession();
-    return Boolean(data.session);
-  }
-  try {
-    return Boolean(localStorage.getItem(DEMO_KEY) || sessionStorage.getItem(DEMO_KEY));
-  } catch {
-    return false;
-  }
+  return (await getSessionUser()) !== null;
 }
 
 export async function signOut() {
-  if (isSupabaseConfigured && supabase) await supabase.auth.signOut();
   try {
-    localStorage.removeItem(DEMO_KEY);
-    sessionStorage.removeItem(DEMO_KEY);
+    await fetch("/api/auth/logout", { method: "POST" });
   } catch {}
 }

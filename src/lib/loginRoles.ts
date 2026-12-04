@@ -79,7 +79,7 @@ export const ROLES: Record<RoleKey, LoginRole> = {
   adviser: {
     key: "adviser",
     eyebrow: "ADVISER LOGIN",
-    roleName: "Adviser / Supervisor",
+    roleName: "Adviser",
     heading: "Adviser login",
     subtitle: "Review testing records and batch history.",
     emailPlaceholder: "adviser@school.edu",
