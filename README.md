@@ -1,47 +1,67 @@
-# BioLoop Monitoring — SmartBin UCO & Biofuel Feedstock Dashboard
+# BioLoop (PHP + MySQL + AJAX, separate HTML/CSS/JS)
 
-A modern full-stack web application built with **Next.js 14 (App Router)**, **React 18**, **TypeScript**, **Tailwind CSS**, and **MySQL** for monitoring Used Cooking Oil (UCO) SmartBins and biofuel feedstock quality.
+Structure, database design and login follow **BIOFUEL - Kate**. The donor and operator portals from
+the dashboards project were rebuilt on top of it.
 
-## Tech Stack
-- **Frontend**: React 18, Next.js 14 (App Router), Tailwind CSS, Lucide React
-- **Runtime**: Node.js
-- **Database & Backend**: MySQL 8 / MariaDB 10.4+ (`mysql2`) through Next.js API routes
+## Set up (XAMPP / Laragon)
+1. Copy the `bioloop` folder into `htdocs` (XAMPP) or `www` (Laragon). Start Apache and MySQL.
+2. phpMyAdmin > Import, **on a fresh database, in this order**:
+   `schema.sql`, `auth.sql`, `portal.sql`, `seed_admin.sql`, `seed.sql`, `seed_portal.sql`, then `donor_rewards_admin.sql` (all in `database/`).
+   - Already installed? Just import `donor_rewards_admin.sql` on your existing `bioloop` database. It is safe to re-run.
+   - If you already imported the old `bioloop_login.sql`, drop the `bioloop` database first (its tables differ).
+   - `seed.sql` wipes bins and deposits and is for the first install only.
+3. Open http://localhost/bioloop/ (database settings are in `config/config.php`).
 
-## Getting Started
+## Test accounts (development only, change or delete before real use)
+| Role | Email | Affiliation | Password |
+|---|---|---|---|
+| Donor | donor@bioloop.test | Restaurant A | Donor-Loop-2026 |
+| Donor | donor2@bioloop.test | Restaurant B | Donor-Loop-2026 |
+| Donor | donor3@bioloop.test | NU Canteen | Donor-Loop-2026 |
+| Operator | operator@bioloop.test | (none) | Operator-Loop-2026 |
+| Admin | maria.reyes@bioloop.test | Data Team | mPnC-wy8X-HMN4-Gci8 |
 
-### 1. Run Locally
-```bash
-npm install
-npm run dev
-```
-Open [http://localhost:3000](http://localhost:3000) in your browser.
+Account tools: `php scripts/accounts.php` (add, list, reset, requests, approve, reject).
 
-### 2. Set up the MySQL database
-1. Start MySQL (XAMPP, MySQL Workbench server, etc.).
-2. Run [`database/bioloop_login.sql`](./database/bioloop_login.sql) once (phpMyAdmin -> Import, or `mysql -u root -p < database/bioloop_login.sql`). It creates the `bioloop` database, all tables, and demo data.
-3. Copy `.env.example` to `.env.local` and fill in `DB_HOST`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`.
-4. `npm install` then `npm run dev`.
+## See the live points
+Open the donor in one browser and the operator in another (or a private window, since one browser
+holds one login). Donor: *Scan bin QR* > *Record deposit*. Operator: *Deposits to verify* > *Review* >
+*Verify and credit*. The donor's points, notifications, history and leaderboard update within about 3 seconds.
 
-Tables: `admins`, `operators`, `advisers`, `donors` (one per login type) and `sessions`. The database is login-only for now.
+## Where things are
+- Pages (HTML, with a PHP login check on top): `login.php`, `donor/`, `operator/`, `admin/`
+- Styles: `assets/css/` (`auth.css`, `portal.css`, `admin-base.css`, `dashboard.css`, `bin-monitoring.css`)
+- AJAX scripts: `assets/js/` (`portal.js` holds the shared AJAX and refresh code)
+- AJAX endpoints (JSON): `api/`, `api/donor/`, `api/operator/`
+- Database and login logic: `includes/`, `config/config.php`, `database/`
 
-## Login screens (Donor, Admin, Operator, Adviser)
+## How "real time" works
+Open pages ask the server again every `LIVE_REFRESH_MS` (3 s) and redraw only what changed. Refreshing
+pauses while the tab is hidden and does not count as activity for the 2-hour idle logout.
 
-Each user type has its own login at:
+## Admin: Donor Reward System (`admin/donor-rewards.php`)
+Everything here shares the same tables as the donor and operator portals, and open pages refresh every 3 s, so changes show on both sides without reloading.
+- Summary cards, **Top Donors** ranking (Week / Month / All time, search) with Bronze / Silver / Gold tiers.
+- **Rewards Catalog**: add, edit, enable / disable, set stock, delete (only if never redeemed). Donors see changes at once.
+- **Points rule**: edit points per liter and the tier thresholds. The operator's *Verify and credit* uses the new rate.
+- **Redemptions**: every donor redemption appears here; mark it *Claimed* or *Cancel* it (points and stock go back, donor is notified).
+- **Adjust points** per donor (bonus or correction, with a reason; the donor is notified).
+- **Export** CSV of the donor ranking or of all redemptions.
+- Endpoints: `api/admin/rewards.php`, `api/admin/reward_action.php`, `api/admin/rewards_export.php`. Logic: `includes/rewards_admin.php`, `includes/rewards.php`.
 
-- `/login/donor`
-- `/login/admin`
-- `/login/operator`
-- `/login/adviser`
+## Flow of a deposit
+`donor_deposit` (pending) > operator verifies > row in `deposit` + bin volume goes up + `point_ledger`
+credit + `notification`. Balance = sum of `point_ledger`. Rate: `POINTS_PER_LITER` (10).
 
-`/login` redirects to the donor login. "Switch role" on each screen links to the others.
+## ESP32
+- Level sensor (`sensors/sensors.ino`): set `ESP32_SENSOR_IP` in `config/config.php`. While a live page is
+  open, the server reads the sensor and updates `ESP32_BIN_ID`. Readings overwrite that bin's volume,
+  including after verifications and pickups. PHP must be on the same network as the board.
+- Camera (`esp32/`): unchanged, still uses `python receiver.py`.
 
-- **Demo accounts** (created by the SQL file - change the passwords): `admin@bioloop.test` / `Admin@12345`, `operator@bioloop.test` / `Operator@12345`, `adviser@bioloop.test` / `Adviser@12345`, `donor@bioloop.test` / `Donor@12345`.
-- A login only accepts accounts whose role matches that screen. Sessions are stored in the `sessions` table (httpOnly cookie).
-- **Add a user:** `npm run user:add -- operator someone@email.com "Full Name" TheirPassword`
-- **Admin verification code:** run `npm run user:totp -- admin@bioloop.test` and add the printed key to an authenticator app. Admins with `totp_enabled = 1` must enter the 6-digit code after the password.
-- **Forgot password:** saves a row in `password_reset_requests` (no email is sent). The admin runs `npm run user:reset -- <email> <new password>` and gives the new password to the user.
-- **Request access:** saves a row in `access_requests` for the admin to review, then create the account with `npm run user:add`.
-- **Need help?** shows support contacts from `NEXT_PUBLIC_SUPPORT_EMAIL` and `NEXT_PUBLIC_SUPPORT_PHONE` in `.env.local`. 
-- **After login** every role goes to `/` for now. Change `ROLE_HOME` in `src/lib/loginRoles.ts` once role-specific pages exist.
-- Role text lives in `src/lib/loginRoles.ts`; the screen itself is `src/components/auth/LoginView.tsx`.
-- Optional: set `NEXT_PUBLIC_SUPPORT_EMAIL` to enable the "Request access" and "Need help?" links.
+## Not built / different from before
+- Admin pickup requests are still switched off, as in Kate's version (`PICKUP_WRITES_ENABLED`).
+- Adviser pages, the other admin modules and Operator "Testing Records" are still "coming soon".
+- SMS alerts: the preference is saved but nothing is sent.
+- Following Kate's structure, there is no admin 2-step code, no "Keep me signed in", and accounts
+  have no phone or address fields.
