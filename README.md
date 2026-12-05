@@ -1,51 +1,64 @@
-# BioLoop Monitoring — SmartBin UCO & Biofuel Feedstock Dashboard
+# BioLoop - Bin Monitoring + accounts (plain PHP, MySQL, HTML/CSS/JS)
 
-A modern full-stack web application built with **Next.js 14 (App Router)**, **React 18**, **TypeScript**, **Tailwind CSS**, and **Supabase** for monitoring Used Cooking Oil (UCO) SmartBins and biofuel feedstock quality.
+All four login pages (donor, admin, operator, adviser) work. Only the admin login leads to real pages
+so far (Dashboard and Bin Monitoring); the other roles land on a "coming soon" page.
 
-## Tech Stack
-- **Frontend**: React 18, Next.js 14 (App Router), Tailwind CSS, Lucide React
-- **Runtime**: Node.js
-- **Database & Backend**: Supabase (`@supabase/supabase-js` + PostgreSQL)
+## Set up (XAMPP / Laragon)
+1. Copy the `bioloop` folder into `htdocs` (XAMPP) or `www` (Laragon). Start Apache and MySQL.
+2. phpMyAdmin > Import, in this order: `database/schema.sql`, `database/auth.sql`, `database/seed_admin.sql`, `database/seed.sql`.
+   (Use a fresh database if the Next.js repo's `bioloop_login.sql` was ever imported as `bioloop`:
+   its `access_requests` table has different columns. Change DB_NAME in config/config.php and in the SQL `USE` lines.)
+3. Admin login is ready (from seed_admin.sql): maria.reyes@bioloop.test, affiliation Data Team, starting password
+   `mPnC-wy8X-HMN4-Gci8`. Change it before real use: `php scripts/accounts.php reset --email=maria.reyes@bioloop.test`
+4. Optional test accounts for the other roles (terminal, inside the `bioloop` folder; on XAMPP/Windows use `C:\xampp\php\php.exe`):
+   - `php scripts/accounts.php demo` creates operator@, adviser@ and donor@bioloop.test (you choose the shared password)
+   - or a specific account: `php scripts/accounts.php add --level=adviser --email=... --first=... --last=... --affiliation="Lab Adviser"`
+5. Open http://localhost/bioloop/
 
-## Getting Started
+## Accounts
+- `user_credentials`: email, password hash, access level, lock/last-login info. No names.
+- `admin_accounts`, `operator_accounts`, `adviser_accounts`, `donor_accounts`: ID, first/middle/last name, suffix, affiliation.
+- `affiliation`: the dropdown choices per role. Add a new restaurant = add a row (donor); nothing else to change.
+- IDs: ADM-MR26001 = role + first/last initials + 2-digit year + counter. The counter runs per role per year.
+- Operator affiliation is automatic ("Operator"), so its login has no affiliation field.
+- Logging in needs email + password + the affiliation chosen on the form to match the account.
 
-### 1. Run Locally
-```bash
-npm install
-npm run dev
-```
-Open [http://localhost:3000](http://localhost:3000) in your browser.
+## Access requests (donor, operator, adviser)
+The "Request access" link on those three login pages saves the form into `access_requests` (status `pending`, password hashed).
+The operator form has no affiliation dropdown (it is automatically "Operator"). Admin accounts are never self-requested.
+No admin screen yet, so use the terminal:
+    php scripts/accounts.php requests              list pending
+    php scripts/accounts.php approve 3             creates the credentials + donor account (new ID is printed)
+    php scripts/accounts.php reject 3
+Changing `status` by hand in phpMyAdmin does not create the account.
 
-### 2. Connect Your Supabase Database (When Ready)
-The app works immediately out-of-the-box with pre-seeded state matching the Figma UI (`BIN-001`, `NU Bacolod Collection Site`, `34.72 kg`, etc.).
+"Forgot password?" saves a row in `password_reset_requests`; fix it with
+`php scripts/accounts.php reset --email=someone@example.com`.
 
-When you are ready to connect your Supabase project:
-1. Open your Supabase Dashboard -> **SQL Editor**.
-2. Paste and run the contents of [`supabase/schema.sql`](./supabase/schema.sql) to create the tables (`bins`, `deposits`, `feedstock_assessments`, `pickup_requests`, `sensor_readings`) and seed the initial data.
-3. Copy `.env.example` to `.env.local`:
-   ```bash
-   cp .env.example .env.local
-   ```
-4. Add your `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` in `.env.local`.
-5. Restart `npm run dev`. The dashboard will automatically read and write live records to Supabase.
+## Files
+- login.php?role=donor|admin|operator|adviser, logout.php, index.php, coming-soon.php
+- admin/dashboard.php, admin/bin-monitoring.php, api/*.php (admin-only), api/auth/*.php (public: request access, forgot password)
+- includes/admin_shell.php (header, navigation drawer, log out prompt shared by every admin page), includes/bins.php (bin health rules)
+- includes/auth.php (sessions, login, lockout, CSRF, page/API guards), includes/accounts.php (IDs, create, approve),
+  includes/roles.php (login page text), includes/helpers.php, db.php, predictions.php
+- config/config.php (DB, session, ROLE_HOME, suffix list, support email/phone)
+- scripts/accounts.php, database/*.sql, assets/css, assets/js
+- config/, includes/, database/, scripts/ have an .htaccess that blocks direct web access
 
+## Bin health (Optimal / Near capacity / Offline)
+Calculated, not stored, so the `bin` table has no status column for it (includes/bins.php):
+- offline -> Offline
+- online and 80% full or more -> Near capacity (change BIN_NEAR_CAPACITY_PCT in config/config.php)
+- otherwise -> Optimal
 
-## Login screens (Donor, Admin, Operator, Adviser)
+## Adding a module page
+- New admin page: start it with `$admin = require_admin_page();`, then set `$shellTitle` / `$shellActive` and
+  `require __DIR__ . '/../includes/admin_shell.php';` right after `<body>` (copy admin/dashboard.php).
+- Link it in the navigation: edit `$navItems` in includes/admin_shell.php (set the link instead of null).
+  "Manage Users" sits at the bottom of the drawer (`$navManageUsers`) until its page exists.
+- Dashboard cards: edit `$modules` in admin/dashboard.php.
+- New admin endpoint: `require_admin_api();` first thing inside `run_api`.
 
-Each user type has its own login at:
-
-- `/login/donor`
-- `/login/admin`
-- `/login/operator`
-- `/login/adviser`
-
-`/login` redirects to the donor login. "Switch role" on each screen links to the others.
-
-- **Demo mode:** without Supabase keys the screens work but do **not** check credentials (same out-of-the-box behaviour as the dashboard).
-- **With Supabase:** run the new `profiles` section at the end of `supabase/schema.sql`, create users in **Authentication -> Users**, then give each one a role, e.g.
-  `update public.profiles set role = 'admin' where id = (select id from auth.users where email = 'you@example.com');`
-  A login only accepts accounts whose `profiles.role` matches that screen.
-- **Admin verification code:** if an admin account has an authenticator app (TOTP) enrolled in Supabase, the code step appears after the password.
-- **After login** every role goes to `/` for now. Change `ROLE_HOME` in `src/lib/loginRoles.ts` once role-specific pages exist.
-- Role text lives in `src/lib/loginRoles.ts`; the screen itself is `src/components/auth/LoginView.tsx`.
-- Optional: set `NEXT_PUBLIC_SUPPORT_EMAIL` to enable the "Request access" and "Need help?" links.
+## Turning pickup requests on later
+1. config/config.php: PICKUP_WRITES_ENABLED = true
+2. assets/js/bin-monitoring.js: PICKUP_SUBMIT_ENABLED = true

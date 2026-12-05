@@ -1,9 +1,0 @@
-{
-  "additionalFiles": "..\\..",
-  "compiler.optimization_flags": "-Os",
-  "customBuildProperties": "",
-  "fqbn": "esp32:esp32:esp32s3:PSRAM=opi,FlashSize=16M,FlashMode=qio,CDCOnBoot=cdc",
-  "hardwareFolders": "C:\\Users\\almod\\AppData\\Local\\Arduino15\\packages\\esp32\\hardware\\esp32\\3.3.12,C:\\Users\\almod\\AppData\\Local\\Arduino15\\packages\\esp32\\hardware\\esp32\\3.3.12",
-  "otherLibrariesFolders": "C:\\Users\\almod\\OneDrive\\Documents\\Arduino\\libraries",
-  "sketchLocation": "C:\\biofuel\\esp32\\esp32_camera_upload"
-}
