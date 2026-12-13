@@ -1,64 +1,112 @@
-# BioLoop - Bin Monitoring + accounts (plain PHP, MySQL, HTML/CSS/JS)
+# BioLoop (PHP + MySQL + AJAX, separate HTML/CSS/JS)
 
-All four login pages (donor, admin, operator, adviser) work. Only the admin login leads to real pages
-so far (Dashboard and Bin Monitoring); the other roles land on a "coming soon" page.
+Web platform for collecting used cooking oil (UCO) and tracing it to biodiesel. Roles: admin, operator, donor,
+adviser. Plain PHP with JSON endpoints and `fetch`; no framework, no build step.
 
 ## Set up (XAMPP / Laragon)
-1. Copy the `bioloop` folder into `htdocs` (XAMPP) or `www` (Laragon). Start Apache and MySQL.
-2. phpMyAdmin > Import, in this order: `database/schema.sql`, `database/auth.sql`, `database/seed_admin.sql`, `database/seed.sql`.
-   (Use a fresh database if the Next.js repo's `bioloop_login.sql` was ever imported as `bioloop`:
-   its `access_requests` table has different columns. Change DB_NAME in config/config.php and in the SQL `USE` lines.)
-3. Admin login is ready (from seed_admin.sql): maria.reyes@bioloop.test, affiliation Data Team, starting password
-   `mPnC-wy8X-HMN4-Gci8`. Change it before real use: `php scripts/accounts.php reset --email=maria.reyes@bioloop.test`
-4. Optional test accounts for the other roles (terminal, inside the `bioloop` folder; on XAMPP/Windows use `C:\xampp\php\php.exe`):
-   - `php scripts/accounts.php demo` creates operator@, adviser@ and donor@bioloop.test (you choose the shared password)
-   - or a specific account: `php scripts/accounts.php add --level=adviser --email=... --first=... --last=... --affiliation="Lab Adviser"`
-5. Open http://localhost/bioloop/
+1. Copy the project folder into `htdocs` (XAMPP) or `www` (Laragon) as `bioloop`. Start Apache and MySQL.
+   Requires PHP 8.0+ (`pdo_mysql`, `mbstring`) and MySQL 5.7+ / MariaDB 10.2+.
+2. phpMyAdmin > Import, **on a fresh database, in this order** (all in `database/`):
+   `schema.sql`, `auth.sql`, `portal.sql`, `donor_rewards_admin.sql`, `seed_admin.sql`, `seed.sql`, `seed_portal.sql`.
+   - **Upgrading from the earlier layout?** The keys changed (see Keys below), so drop the old `bioloop` database and
+     import everything again. Existing data is not migrated; the seed files recreate the sample data.
+   - The schema files are safe to re-run. The `seed*.sql` files are for the first install only.
+3. Open http://localhost/bioloop/ (database settings are in `config/config.php`).
 
-## Accounts
-- `user_credentials`: email, password hash, access level, lock/last-login info. No names.
-- `admin_accounts`, `operator_accounts`, `adviser_accounts`, `donor_accounts`: ID, first/middle/last name, suffix, affiliation.
-- `affiliation`: the dropdown choices per role. Add a new restaurant = add a row (donor); nothing else to change.
-- IDs: ADM-MR26001 = role + first/last initials + 2-digit year + counter. The counter runs per role per year.
-- Operator affiliation is automatic ("Operator"), so its login has no affiliation field.
-- Logging in needs email + password + the affiliation chosen on the form to match the account.
+## Test accounts (development only, change or delete before real use)
+| Role | Email | Affiliation | Password |
+|---|---|---|---|
+| Admin | maria.reyes@bioloop.test | Data Team | mPnC-wy8X-HMN4-Gci8 |
+| Operator | operator@bioloop.test | (none) | Operator-Loop-2026 |
+| Donor | donor@bioloop.test | Restaurant A | Donor-Loop-2026 |
+| Donor | donor2@bioloop.test | Restaurant B | Donor-Loop-2026 |
+| Donor | donor3@bioloop.test | NU Canteen | Donor-Loop-2026 |
 
-## Access requests (donor, operator, adviser)
-The "Request access" link on those three login pages saves the form into `access_requests` (status `pending`, password hashed).
-The operator form has no affiliation dropdown (it is automatically "Operator"). Admin accounts are never self-requested.
-No admin screen yet, so use the terminal:
-    php scripts/accounts.php requests              list pending
-    php scripts/accounts.php approve 3             creates the credentials + donor account (new ID is printed)
-    php scripts/accounts.php reject 3
-Changing `status` by hand in phpMyAdmin does not create the account.
+Accounts are normally managed in the browser (admin **User Management**, below). The command-line tool is still there
+for first-time setup and emergencies: `php scripts/accounts.php` (`add`, `list`, `reset`, `requests`, `approve`,
+`reject`, `demo`). On XAMPP for Windows use `C:\xampp\php\php.exe`.
+Editing an access request's `status` in phpMyAdmin does not create the account; approve it in User Management.
 
-"Forgot password?" saves a row in `password_reset_requests`; fix it with
-`php scripts/accounts.php reset --email=someone@example.com`.
+## See the live points
+Open the donor in one browser and the operator in another (or a private window, since one browser holds one login).
+1. Donor: *Scan bin QR* > pick a bin > *Confirm scan*. (A donor only scans; the bin measures the oil.)
+2. Pretend to be the bin's sensor: `php scripts/simulate_deposit.php --bin=BIN-001 --liters=3.5`
+3. Operator: *Deposits to verify* > *Review*. The window lists what the bin detected around the scan; pick the matching
+   one and *Verify and credit*.
+The donor's points, notifications, history and ranking update within about 3 seconds. The sample data already has one
+scan waiting, with two detections to choose from.
 
-## Files
-- login.php?role=donor|admin|operator|adviser, logout.php, index.php, coming-soon.php
-- admin/dashboard.php, admin/bin-monitoring.php, api/*.php (admin-only), api/auth/*.php (public: request access, forgot password)
-- includes/admin_shell.php (header, navigation drawer, log out prompt shared by every admin page), includes/bins.php (bin health rules)
-- includes/auth.php (sessions, login, lockout, CSRF, page/API guards), includes/accounts.php (IDs, create, approve),
-  includes/roles.php (login page text), includes/helpers.php, db.php, predictions.php
-- config/config.php (DB, session, ROLE_HOME, suffix list, support email/phone)
-- scripts/accounts.php, database/*.sql, assets/css, assets/js
-- config/, includes/, database/, scripts/ have an .htaccess that blocks direct web access
+## Where things are
+- Pages (HTML with a PHP login check on top): `login.php`, `admin/`, `donor/`, `operator/`
+- Styles: `assets/css/`. Scripts: `assets/js/` (`portal.js` and `admin-shell.js` hold the shared code)
+- JSON endpoints: `api/`, `api/auth/`, `api/donor/`, `api/operator/`, `api/admin/`
+- Logic: `includes/` (`auth.php` login and guards, `accounts.php` IDs and requests, `donor.php`, `operator.php`,
+  `rewards.php`, `rewards_admin.php`, `bins.php`). Settings: `config/config.php`. SQL: `database/`
+- `config/`, `includes/`, `database/` and `scripts/` have an `.htaccess` that blocks direct web access
 
-## Bin health (Optimal / Near capacity / Offline)
-Calculated, not stored, so the `bin` table has no status column for it (includes/bins.php):
-- offline -> Offline
-- online and 80% full or more -> Near capacity (change BIN_NEAR_CAPACITY_PCT in config/config.php)
-- otherwise -> Optimal
+## Notes
+- **Live updates:** open pages poll the server every `LIVE_REFRESH_MS` (3 s) and redraw only what changed. Polling
+  pauses while the tab is hidden and does not count as activity for the 2-hour idle logout.
+- **Keys:** every table has a numeric surrogate key that foreign keys use (`user_credentials.credential_id`,
+  `bin.bin_id`, ...) and, where people need to read it, a unique natural key column that the app shows:
+  `bin.bin_code` BIN-001, `pickup_request.pickup_code` PU-26-0001, `batch.batch_code` UCO-26-0001,
+  `delivery_order.delivery_code` DEL-26-0001, `donor_deposit.entry_code` DEP-26-000001, and `account_code` in the four
+  account tables (ADM-MR26001). The four account tables use `credential_id` as their own primary key (one login = one
+  account), so a foreign key to `donor_accounts` can only point at a real donor. In PHP, `$user['id']` is the
+  credential_id and `$user['code']` is the account code. APIs and URLs use the readable codes (`?bin_code=BIN-001`).
+  The running numbers come from `code_counters` (`includes/codes.php`).
+- **Deposit flow:** `deposit` is raw sensor data (bin, volume, time; `donor_id` empty). `donor_deposit` is the donor's QR
+  scan (bin and scan time; no volume), pending until an operator matches it with a detected deposit. Verifying links the
+  two (`donor_deposit.deposit_id`, `deposit.donor_id`), credits `point_ledger` (liters come from the detected deposit
+  x the points rate) and sends a `notification`. It does not change the bin level: the sensor already counted it.
+  Bin Monitoring shows a detection's source as the donor's affiliation once verified, "Unverified" before.
+  The review window lists detections from `DEPOSIT_MATCH_BEFORE_MIN` before to `DEPOSIT_MATCH_AFTER_MIN` after the scan.
+  Balance = sum of `point_ledger`. Rate: editable on the admin Donor Reward page (`POINTS_PER_LITER` is the fallback).
+- **Pickups:** `pickup_request` is the only pickup table. An operator logging a pickup completes the bin's open request
+  (scheduled or en route) or records a new one already collected, and the bin level resets to 0.
+- **Bin health** (Optimal / Near capacity / Offline) is calculated in `includes/bins.php`, not stored.
+- **Account codes:** `ADM-MR26001` = role prefix + first/last initials + 2-digit year + counter (per role per year).
+- **Writes use** prepared statements, CSRF tokens on every POST, and server-side role checks on every page and endpoint.
+- **Pickup requests** (`api/pickup_request.php`) accept admins and operators. Only the backend exists; there is no
+  operator or admin screen for it yet, and writes stay off while `PICKUP_WRITES_ENABLED` is false. The requester is
+  `pickup_request.pickup_requester_id` (references `user_credentials`).
 
-## Adding a module page
-- New admin page: start it with `$admin = require_admin_page();`, then set `$shellTitle` / `$shellActive` and
-  `require __DIR__ . '/../includes/admin_shell.php';` right after `<body>` (copy admin/dashboard.php).
-- Link it in the navigation: edit `$navItems` in includes/admin_shell.php (set the link instead of null).
-  "Manage Users" sits at the bottom of the drawer (`$navManageUsers`) until its page exists.
-- Dashboard cards: edit `$modules` in admin/dashboard.php.
-- New admin endpoint: `require_admin_api();` first thing inside `run_api`.
+## Admin: User Management (`admin/user-management.php`)
+Opened from **Manage Users** at the bottom of the admin menu (a badge shows how many requests are waiting). Tabs:
+- **Access requests:** approve or reject pending requests. Approving creates the credentials and the role account in one
+  transaction and keeps the password the person chose.
+- **Password requests:** people who used "Forgot password?". *Reset password* makes a one-time temporary password,
+  shown once, to hand over in person. *Dismiss* closes the request without changing anything.
+- **Accounts:** search by name, email or ID; filter by role or status (active, inactive, locked, must change password).
+  *Manage* edits name, suffix, affiliation and email, unlocks, resets the password, and deactivates or reactivates.
+  *+ Add account* creates any role with a temporary password.
+- **Activity:** history of every action above (`account_events`).
 
-## Turning pickup requests on later
-1. config/config.php: PICKUP_WRITES_ENABLED = true
-2. assets/js/bin-monitoring.js: PICKUP_SUBMIT_ENABLED = true
+Rules: you cannot deactivate yourself or the last active admin, and you reset your own password through *Change
+password*. Account IDs and roles never change. Endpoints: `api/admin/users.php` (state, polled), `api/admin/user_action.php`
+(POST actions). Logic: `includes/user_admin.php`.
+
+**Passwords:** a reset sets `must_change_password`. At the next sign-in the person is sent to `change-password.php`
+before anything else. Any password reset or change also raises `session_version`, which signs the account out of every
+other device. Everyone can change their own password at `change-password.php` (admin account menu, donor and operator
+account pages); it asks for the current password and counts wrong attempts toward the normal lockout.
+
+## Admin: Donor Reward System (`admin/donor-rewards.php`)
+Top donors with tiers, rewards catalog, points rule, redemptions (mark Claimed or Cancel), point adjustments and CSV
+export. Shares tables with the donor and operator portals, so changes show on both sides without a reload.
+Endpoints: `api/admin/rewards.php`, `reward_action.php`, `rewards_export.php`. Logic: `includes/rewards_admin.php`.
+
+## Hardware (maintained separately)
+The level sensor (`sensors/`) and camera upload (`esp32/`, see `esp32/CAMERA_SETUP.md`) are handled by the hardware
+developers and are not needed to run the app. The app uses no hardware by default; the optional live level feed is
+off while `ESP32_SENSOR_IP` in `config/config.php` is empty. When the sensor integration is built it should write the
+same thing `scripts/simulate_deposit.php` does: one `deposit` row per detected pour (no donor), plus the bin's level.
+
+## Not built yet
+- Adviser pages and the other admin modules (Testing Records, Logistics, Analytics, Reports, Accounts and Finances)
+- Operator Testing Records tab
+- Pickup request screens for admins and operators (the endpoint is ready but switched off, `PICKUP_WRITES_ENABLED`)
+- SMS alerts: the preference is saved but nothing is sent
+- Predicted feedstock parameters are placeholders (`includes/predictions.php`)
+- No admin 2-step code, no "Keep me signed in", no phone or address fields on accounts, no email sending
+  (password requests are handled by an admin in User Management)

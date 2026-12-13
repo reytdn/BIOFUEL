@@ -5,21 +5,25 @@ declare(strict_types=1);
  * Account logic shared by the login pages, the command-line script and (later)
  * the admin screen that reviews access requests.
  *
- * Tables: user_credentials (login details) + one account table per role
- * (name, affiliation). account_id is the formatted ID, e.g. ADM-MR26001.
+ * Tables: user_credentials (login details) + one account table per role (name, affiliation).
+ * Keys: credential_id is the surrogate key every foreign key uses (the role tables share it as their primary key);
+ * account_code is the readable ID people see, e.g. ADM-MR26001, and lives only in the role tables.
+ * In PHP: $user['id'] is the credential_id (int), $user['code'] is the account code.
  */
 
 require_once __DIR__ . '/db.php';
+require_once __DIR__ . '/codes.php';
 
 const ACCESS_LEVELS = ['admin', 'adviser', 'operator', 'donor'];
 const ROLE_PREFIX   = ['admin' => 'ADM', 'operator' => 'OPR', 'adviser' => 'ADV', 'donor' => 'DON'];
 
 // Fixed whitelist: these are the only table/column names ever placed into SQL.
+// Every role table is keyed by credential_id (the same number as the login it belongs to).
 const ROLE_TABLE = [
-    'admin'    => ['admin_accounts',    'admin_id'],
-    'operator' => ['operator_accounts', 'operator_id'],
-    'adviser'  => ['adviser_accounts',  'adviser_id'],
-    'donor'    => ['donor_accounts',    'donor_id'],
+    'admin'    => ['admin_accounts',    'credential_id'],
+    'operator' => ['operator_accounts', 'credential_id'],
+    'adviser'  => ['adviser_accounts',  'credential_id'],
+    'donor'    => ['donor_accounts',    'credential_id'],
 ];
 
 /* ---------- Names ---------- */
@@ -136,37 +140,40 @@ function validate_password(string $password, string $confirm): ?string
     return null;
 }
 
-/* ---------- Account IDs ---------- */
+/* ---------- Account codes ---------- */
 
 /**
  * ADM-MR26001 = role prefix + first/last initials + 2-digit year + 3-digit counter.
  * The counter runs per role per year (the 2nd admin of 2026 is ...26002, whatever their initials).
- * Call inside a transaction: the counter row stays locked until commit, so two people
- * signing up at once can never get the same number.
+ * Call inside a transaction (see codes.php).
  */
-function next_account_id(PDO $pdo, string $level, string $first, string $last): string
+function next_account_code(PDO $pdo, string $level, string $first, string $last): string
 {
     $yy = date('y');
+    return sprintf('%s-%s%s%03d', ROLE_PREFIX[$level], make_initials($first, $last), $yy, next_sequence($pdo, ROLE_PREFIX[$level], $yy));
+}
 
-    $pdo->prepare(
-        'INSERT INTO account_counters (access_level, year_code, last_number) VALUES (?, ?, 1)
-         ON DUPLICATE KEY UPDATE last_number = last_number + 1'
-    )->execute([$level, $yy]);
-
-    $stmt = $pdo->prepare('SELECT last_number FROM account_counters WHERE access_level = ? AND year_code = ?');
-    $stmt->execute([$level, $yy]);
-    $n = (int) $stmt->fetchColumn();
-
-    return sprintf('%s-%s%s%03d', ROLE_PREFIX[$level], make_initials($first, $last), $yy, $n);
+/** The credential_id of the account with this readable code ('ADM-MR26001'), or null. */
+function credential_id_by_code(string $code): ?int
+{
+    $parts = [];
+    foreach (ROLE_TABLE as [$table, $idCol]) {
+        $parts[] = "SELECT {$idCol} AS id, account_code FROM {$table}";
+    }
+    $stmt = db()->prepare('SELECT id FROM (' . implode(' UNION ALL ', $parts) . ') a WHERE account_code = ?');
+    $stmt->execute([strtoupper(trim($code))]);
+    $id = $stmt->fetchColumn();
+    return $id === false ? null : (int) $id;
 }
 
 /* ---------- Creating accounts ---------- */
 
 /**
- * Creates the credentials row and the role's account row. Returns the new account ID.
- * $person comes from validate_person(). Throws PDOException (code 23000) if the email is taken.
+ * Creates the credentials row and the role's account row.
+ * Returns ['id' => credential_id, 'code' => account code]. $person comes from validate_person().
+ * Throws PDOException (code 23000) if the email is taken.
  */
-function create_account(string $level, string $email, string $passwordHash, array $person): string
+function create_account(string $level, string $email, string $passwordHash, array $person): array
 {
     $pdo = db();
     $own = !$pdo->inTransaction();
@@ -175,17 +182,19 @@ function create_account(string $level, string $email, string $passwordHash, arra
     }
 
     try {
-        $id = next_account_id($pdo, $level, $person['first_name'], $person['last_name']);
+        $code = next_account_code($pdo, $level, $person['first_name'], $person['last_name']);
 
-        $pdo->prepare('INSERT INTO user_credentials (account_id, email, password_hash, access_level) VALUES (?, ?, ?, ?)')
-            ->execute([$id, $email, $passwordHash, $level]);
+        $pdo->prepare('INSERT INTO user_credentials (email, password_hash, access_level) VALUES (?, ?, ?)')
+            ->execute([$email, $passwordHash, $level]);
+        $id = (int) $pdo->lastInsertId();
 
         [$table, $idCol] = ROLE_TABLE[$level];
         $pdo->prepare(
-            "INSERT INTO {$table} ({$idCol}, first_name, middle_name, last_name, suffix, affiliation_id)
-             VALUES (?, ?, ?, ?, ?, ?)"
+            "INSERT INTO {$table} ({$idCol}, account_code, first_name, middle_name, last_name, suffix, affiliation_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?)"
         )->execute([
             $id,
+            $code,
             $person['first_name'],
             $person['middle_name'],
             $person['last_name'],
@@ -196,7 +205,7 @@ function create_account(string $level, string $email, string $passwordHash, arra
         if ($own) {
             $pdo->commit();
         }
-        return $id;
+        return ['id' => $id, 'code' => $code];
     } catch (Throwable $e) {
         if ($own && $pdo->inTransaction()) {
             $pdo->rollBack();
@@ -219,8 +228,8 @@ function pending_access_requests(): array
     )->fetchAll();
 }
 
-/** Approves a pending request: creates the account and marks the request. Returns the new account ID. */
-function approve_access_request(int $requestId, ?string $reviewedBy = null): string
+/** Approves a pending request: creates the account and marks the request. Returns the new account code. */
+function approve_access_request(int $requestId, ?int $reviewedBy = null): string
 {
     $pdo = db();
     $pdo->beginTransaction();
@@ -233,7 +242,7 @@ function approve_access_request(int $requestId, ?string $reviewedBy = null): str
             throw new RuntimeException("No pending request with id {$requestId}.");
         }
 
-        $id = create_account($req['access_level'], $req['email'], $req['password_hash'], [
+        $account = create_account($req['access_level'], $req['email'], $req['password_hash'], [
             'first_name'     => $req['first_name'],
             'middle_name'    => $req['middle_name'],
             'last_name'      => $req['last_name'],
@@ -243,12 +252,14 @@ function approve_access_request(int $requestId, ?string $reviewedBy = null): str
 
         $pdo->prepare(
             "UPDATE access_requests
-                SET status = 'approved', reviewed_at = NOW(), reviewed_by = ?, granted_account_id = ?
+                SET status = 'approved', reviewed_at = NOW(), reviewed_by = ?, granted_credential_id = ?
               WHERE request_id = ?"
-        )->execute([$reviewedBy, $id, $requestId]);
+        )->execute([$reviewedBy, $account['id'], $requestId]);
+
+        log_account_event($account['id'], $reviewedBy, 'request_approved', 'Request #' . $requestId . ' (' . $req['email'] . ')');
 
         $pdo->commit();
-        return $id;
+        return $account['code'];
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) {
             $pdo->rollBack();
@@ -260,20 +271,29 @@ function approve_access_request(int $requestId, ?string $reviewedBy = null): str
     }
 }
 
-function reject_access_request(int $requestId, ?string $reviewedBy = null): bool
+function reject_access_request(int $requestId, ?int $reviewedBy = null): bool
 {
-    $stmt = db()->prepare(
+    $pdo  = db();
+    $info = $pdo->prepare('SELECT email FROM access_requests WHERE request_id = ?');
+    $info->execute([$requestId]);
+    $email = (string) $info->fetchColumn();
+
+    $stmt = $pdo->prepare(
         "UPDATE access_requests SET status = 'rejected', reviewed_at = NOW(), reviewed_by = ?
           WHERE request_id = ? AND status = 'pending'"
     );
     $stmt->execute([$reviewedBy, $requestId]);
-    return $stmt->rowCount() > 0;
+    $done = $stmt->rowCount() > 0;
+    if ($done) {
+        log_account_event(null, $reviewedBy, 'request_rejected', 'Request #' . $requestId . ' (' . $email . ')');
+    }
+    return $done;
 }
 
 /* ---------- Reading a profile ---------- */
 
-/** Name + affiliation from the role's account table, or null. */
-function load_profile(string $level, string $accountId): ?array
+/** Account code, name and affiliation from the role's account table, or null. */
+function load_profile(string $level, int $credentialId): ?array
 {
     if (!isset(ROLE_TABLE[$level])) {
         return null;
@@ -281,12 +301,59 @@ function load_profile(string $level, string $accountId): ?array
     [$table, $idCol] = ROLE_TABLE[$level];
 
     $stmt = db()->prepare(
-        "SELECT a.first_name, a.middle_name, a.last_name, a.suffix, a.affiliation_id, f.affiliation_name
+        "SELECT a.account_code, a.first_name, a.middle_name, a.last_name, a.suffix, a.affiliation_id, f.affiliation_name
            FROM {$table} a
            JOIN affiliation f ON f.affiliation_id = a.affiliation_id
           WHERE a.{$idCol} = ?"
     );
-    $stmt->execute([$accountId]);
+    $stmt->execute([$credentialId]);
     $row = $stmt->fetch();
     return $row ?: null;
+}
+
+/* ---------- Audit log, passwords ---------- */
+
+/** Adds a line to the account history (account_events). $actorId = the admin who did it, null = the person themselves. */
+function log_account_event(?int $credentialId, ?int $actorId, string $type, ?string $detail = null): void
+{
+    db()->prepare('INSERT INTO account_events (credential_id, actor_id, event_type, detail) VALUES (?, ?, ?, ?)')
+        ->execute([$credentialId, $actorId, $type, $detail !== null ? mb_substr($detail, 0, 255) : null]);
+}
+
+/** One-time password handed to a person by an admin, e.g. "k7Xm-4PqR-nB9w". They must change it at first login. */
+function generate_temp_password(): string
+{
+    $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';   // no look-alikes (0/O, 1/l/I)
+    $groups = [];
+    for ($g = 0; $g < 3; $g++) {
+        $chunk = '';
+        for ($i = 0; $i < 4; $i++) {
+            $chunk .= $alphabet[random_int(0, strlen($alphabet) - 1)];
+        }
+        $groups[] = $chunk;
+    }
+    return implode('-', $groups);
+}
+
+/**
+ * Sets a new password. Clears any lockout and signs the account out of every other session
+ * (session_version goes up; sessions holding an older number are rejected).
+ */
+function set_account_password(int $credentialId, string $plain, bool $mustChange, ?int $actorId, string $eventType, ?string $detail = null): void
+{
+    db()->prepare(
+        'UPDATE user_credentials
+            SET password_hash = ?, must_change_password = ?, password_changed_at = NOW(),
+                failed_attempts = 0, locked_until = NULL, session_version = session_version + 1
+          WHERE credential_id = ?'
+    )->execute([password_hash($plain, PASSWORD_DEFAULT), $mustChange ? 1 : 0, $credentialId]);
+
+    log_account_event($credentialId, $actorId, $eventType, $detail);
+}
+
+function account_session_version(int $credentialId): int
+{
+    $stmt = db()->prepare('SELECT session_version FROM user_credentials WHERE credential_id = ?');
+    $stmt->execute([$credentialId]);
+    return (int) $stmt->fetchColumn();
 }

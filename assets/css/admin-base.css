@@ -112,3 +112,10 @@ body.drawer-open .drawer-overlay { opacity: 1; visibility: visible; }
 @media (prefers-reduced-motion: reduce) {
   .drawer, .drawer-overlay, .shell-dialog { transition: none !important; animation: none !important; }
 }
+
+.sprite { position: absolute; }
+
+/* ---------- Manage Users badge, account menu link ---------- */
+.nav-badge { margin-left: auto; min-width: 22px; padding: 1px 7px; border-radius: 999px; background: #f3c93f; color: #3d2f00; font-size: 12px; font-weight: 700; text-align: center; }
+.account-link { display: block; padding: 8px 10px; border-radius: 10px; color: var(--ink); font-weight: 600; text-decoration: none; }
+.account-link:hover { background: var(--green-100); }

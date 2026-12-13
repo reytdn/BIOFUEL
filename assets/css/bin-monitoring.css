@@ -193,3 +193,5 @@ body[data-status="offline"] .conn-dot { background: var(--red); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+.dep-src.is-unverified strong { color: var(--muted); font-weight: 500; }

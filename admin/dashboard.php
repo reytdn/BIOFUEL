@@ -5,7 +5,7 @@ $admin = require_admin_page();   // not signed in -> login page; signed in but n
 // The standard modules. href = null means the module has no page yet.
 $modules = [
     ['Bin Monitoring',                    'Live weight, fill level and lid status from every SmartBin.', 'i-trash',      'bin-monitoring.php'],
-    ['Donor Reward System',               'Recognize and reward donors for every verified deposit.',     'i-trophy',     null],
+    ['Donor Reward System',               'Recognize and reward donors for every verified deposit.',     'i-trophy',     'donor-rewards.php'],
     ['Analytics',                         'Collection trends and performance across sites and time.',    'i-chart',      null],
     ['Logistics Operations',              'Inbound and outbound pickups, routes and deliveries.',        'i-truck',      null],
     ['Testing Records',                   'Lab results and FFA checks for each feedstock batch.',        'i-flask',      null],

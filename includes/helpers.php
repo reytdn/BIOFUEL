@@ -17,11 +17,39 @@ function json_error(string $message, int $status = 400, array $extra = []): void
     json_out(['error' => $message] + $extra, $status);
 }
 
+/** A rule the user broke ("not enough points"); thrown inside transactions so they roll back. */
+class ApiError extends RuntimeException
+{
+    public function __construct(string $message, public int $status = 422)
+    {
+        parent::__construct($message);
+    }
+}
+
+/** Runs $work in a transaction and returns its result. */
+function in_transaction(callable $work): mixed
+{
+    $pdo = db();
+    $pdo->beginTransaction();
+    try {
+        $result = $work($pdo);
+        $pdo->commit();
+        return $result;
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+}
+
 /** Wraps an endpoint so database/PHP errors come back as clean JSON. */
 function run_api(callable $handler): void
 {
     try {
         $handler();
+    } catch (ApiError $e) {
+        json_error($e->getMessage(), $e->status);
     } catch (PDOException $e) {
         error_log('[BioLoop] ' . $e->getMessage());
         json_error(
@@ -35,11 +63,12 @@ function run_api(callable $handler): void
     }
 }
 
-function require_bin_id(): string
+/** The bin code from ?bin_code=BIN-001 (the readable key; the numeric bin_id is only used inside the database). */
+function require_bin_code(): string
 {
-    $id = $_GET['bin_id'] ?? '';
+    $id = $_GET['bin_code'] ?? '';
     if (!is_string($id) || !preg_match('/^[A-Za-z0-9-]{1,10}$/', $id)) {
-        json_error('A valid bin_id is required.', 422);
+        json_error('A valid bin_code is required.', 422);
     }
     return strtoupper($id);
 }

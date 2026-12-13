@@ -38,18 +38,19 @@
   const fixed = (n, d) => Number(n).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
   const loose = (n, maxD = 2) => Number(n).toLocaleString('en-US', { maximumFractionDigits: maxD });
 
-  async function api(path, { params = {}, method = 'GET', body } = {}) {
+  async function api(path, { params = {}, method = 'GET', body, background = false } = {}) {
     const url = new URL(API_BASE + path, window.location.href);
     for (const [k, v] of Object.entries(params)) {
       if (v !== '' && v != null) url.searchParams.set(k, v);
     }
     const headers = {};
+    if (background) headers['X-Live'] = '1';   // background refresh: doesn't reset the idle timeout
     if (body) {
       headers['Content-Type'] = 'application/json';
       const csrf = document.querySelector('meta[name="csrf-token"]');
       if (csrf) headers['X-CSRF-Token'] = csrf.content;
     }
-    const res = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined });
+    const res = await fetch(url, { method, headers, cache: 'no-store', body: body ? JSON.stringify(body) : undefined });
     if (res.status === 401) {
       window.location.href = '../login.php?role=admin';   // session expired
       throw new Error('Your session has expired. Redirecting to the login page...');
@@ -102,7 +103,7 @@
   async function loadBin() {
     const mine = ++seq.bin;
     try {
-      const data = await api('bin.php', { params: { bin_id: state.binId } });
+      const data = await api('bin.php', { params: { bin_code: state.binId } });
       if (mine !== seq.bin) return;
       clearError();
       renderBin(data.bin, data.predicted);
@@ -168,6 +169,8 @@
       return;
     }
     const center = [loc.lat, loc.lng];
+    if (state.map && state.mapKey === center.join()) return;   // don't undo the user's pan/zoom on refresh
+    state.mapKey = center.join();
     if (!state.map) {
       state.map = L.map('map', { zoomControl: true }).setView(center, MAP_ZOOM);
       L.tileLayer(TILE_URL, { maxZoom: 19, attribution: TILE_ATTRIBUTION }).addTo(state.map);
@@ -182,7 +185,7 @@
   async function loadTotals() {
     const mine = ++seq.total;
     try {
-      const d = await api('deposit_total.php', { params: { bin_id: state.binId, range: state.totalRange } });
+      const d = await api('deposit_total.php', { params: { bin_code: state.binId, range: state.totalRange } });
       if (mine !== seq.total) return;
       $('#totalWeight').textContent = `${fixed(d.total_weight_kg, 1)} kg`;
       $('#totalVolume').textContent = `${fixed(d.total_volume_l, 2)} L`;
@@ -224,7 +227,7 @@
     syncTabs();
     try {
       const d = await api('deposit_list.php', {
-        params: { bin_id: state.binId, range: state.listRange, from: state.listFrom, to: state.listTo },
+        params: { bin_code: state.binId, range: state.listRange, from: state.listFrom, to: state.listTo },
       });
       if (mine !== seq.list) return;
 
@@ -234,7 +237,7 @@
       }
       list.innerHTML = d.deposits.map((x) => `
         <li>
-          <div class="dep-src"><strong>${esc(x.source)}</strong><span>${esc(fmtStamp(x.deposited_at))}</span></div>
+          <div class="dep-src${x.verified ? '' : ' is-unverified'}"><strong>${esc(x.source)}</strong><span>${esc(fmtStamp(x.deposited_at))}</span></div>
           <span class="dep-wt mono">+ ${fixed(x.weight_kg, 1)} kg</span>
         </li>`).join('');
       if (d.truncated) {
@@ -312,7 +315,7 @@
 
   async function confirmPickup() {
     const payload = {
-      bin_id: state.bin.id,
+      bin_code: state.bin.id,
       priority: $('#pkPriority').value,
       scheduled_time: $('#pkTime').value,
       instructions: $('#pkNotes').value.trim(),
@@ -417,6 +420,36 @@
     });
   }
 
+  /* ================= Live refresh ================= */
+  let signature = null;
+  async function poll() {
+    if (!document.hidden && state.binId) {
+      try {
+        const ask = (path, params) => api(path, { params, background: true });
+        const id = state.binId;
+        const [all, one, total, list] = await Promise.all([
+          ask('bins.php', {}),
+          ask('bin.php', { bin_code: id }),
+          ask('deposit_total.php', { bin_code: id, range: state.totalRange }),
+          ask('deposit_list.php', { bin_code: id, range: state.listRange, from: state.listFrom, to: state.listTo }),
+        ]);
+        const now = JSON.stringify([all, one, total, list]);
+        if (id === state.binId && now !== signature) {
+          signature = now;
+          state.bins = all.bins;
+          buildBinMenu();
+          updateBinPicker();
+          await Promise.all([loadBin(), loadTotals(), loadList()]);
+        }
+        clearError();
+      } catch (err) {
+        signature = null;
+        showError(`Live update failed. ${err.message}`);
+      }
+    }
+    setTimeout(poll, 3000);
+  }
+
   /* ================= Start ================= */
   async function init() {
     bindEvents();
@@ -429,6 +462,7 @@
       state.binId = first.id;
       buildBinMenu();
       await selectBin(first.id);
+      poll();
     } catch (err) {
       $('#binBtnLabel').textContent = 'No data';
       showError(`Could not reach the server. ${err.message}`);

@@ -6,23 +6,26 @@ require_once __DIR__ . '/../includes/helpers.php';
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/predictions.php';
 require_once __DIR__ . '/../includes/bins.php';
+require_once __DIR__ . '/../includes/sensor.php';
 
-// GET api/bin.php?bin_id=BIN-001  ->  everything the page needs for one bin
+// GET api/bin.php?bin_code=BIN-001  ->  everything the page needs for one bin
 run_api(function () {
     require_admin_api();
+    session_write_close();
+    sync_sensor();
 
-    $binId = require_bin_id();
+    $binCode = require_bin_code();
 
     $stmt = db()->prepare(
-        'SELECT b.bin_id, b.bin_sensor, b.bin_status, b.bin_capacity,
+        'SELECT b.bin_code, b.bin_sensor, b.bin_status, b.bin_capacity,
                 b.bin_current_volume, b.bin_current_weight,
                 b.bin_current_moisture, b.bin_temperature,
                 l.location_name, l.address, l.latitude, l.longitude
            FROM bin b
            JOIN location l ON l.location_id = b.location_id
-          WHERE b.bin_id = ?'
+          WHERE b.bin_code = ?'
     );
-    $stmt->execute([$binId]);
+    $stmt->execute([$binCode]);
     $row = $stmt->fetch();
 
     if (!$row) {
@@ -35,7 +38,7 @@ run_api(function () {
     $moisture = (float) $row['bin_current_moisture']; // percent of the load that is water
 
     $bin = [
-        'id'               => $row['bin_id'],
+        'id'               => $row['bin_code'],
         'status'           => $row['bin_status'],
         'sensor'           => $row['bin_sensor'],
         'capacity_l'       => $capacity,

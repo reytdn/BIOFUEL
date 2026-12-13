@@ -30,12 +30,12 @@ const PASSWORD_MIN_LENGTH  = 10;
 const PASSWORD_MAX_LENGTH  = 72;     // bcrypt ignores everything after 72 bytes
 
 // Where each role lands after logging in (path relative to the app root).
-// Only admin has real pages so far.
+// Adviser has no pages yet.
 const ROLE_HOME = [
     'admin'    => 'admin/dashboard.php',
-    'operator' => 'coming-soon.php',
+    'operator' => 'operator/dashboard.php',
     'adviser'  => 'coming-soon.php',
-    'donor'    => 'coming-soon.php',
+    'donor'    => 'donor/dashboard.php',
 ];
 
 // Name suffix dropdown (suffix is optional)
@@ -48,3 +48,24 @@ const SUPPORT_PHONE = '';
 /* ---------- Bin health ---------- */
 // A bin that is online and at or above this fill level is shown as "Near capacity".
 const BIN_NEAR_CAPACITY_PCT = 80;
+
+/* ---------- Donor rewards ---------- */
+const POINTS_PER_LITER   = 10;
+
+// Volumes come from the bin's sensor. These limits only apply to a simulated deposit (scripts/simulate_deposit.php).
+const DEPOSIT_MIN_LITERS = 0.1;
+const DEPOSIT_MAX_LITERS = 100.0;
+
+// When an operator reviews a donor's scan, the detected deposits shown for matching run from
+// this many minutes before the scan to this many minutes after it.
+const DEPOSIT_MATCH_BEFORE_MIN = 30;
+const DEPOSIT_MATCH_AFTER_MIN  = 180;
+
+/* ---------- Live updates ---------- */
+const LIVE_REFRESH_MS = 3000;        // how often open pages ask the server for new data (AJAX)
+
+/* ---------- ESP32 level sensor (sensors/sensors.ino) ---------- */
+// Put the sensor's IP here (Serial Monitor prints it) to feed one bin's volume from real readings.
+const ESP32_SENSOR_IP = '';          // e.g. '192.168.100.30'. Empty = off.
+const ESP32_BIN_ID    = 'BIN-001';
+const ESP32_MIN_SECONDS = 3;         // don't poll the board more often than this

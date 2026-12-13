@@ -13,14 +13,17 @@ $navItems = [
     ['testing-records',   'Testing Records',      'i-flask',      null],
     ['logistics',         'Logistics Operations', 'i-truck',      null],
     ['accounts-finances', 'Accounts & Finances',  'i-wallet',     null],
-    ['donor-rewards',     'Donor Reward System',  'i-trophy',     null],
+    ['donor-rewards',     'Donor Reward System',  'i-trophy',     'donor-rewards.php'],
     ['analytics',         'Analytics',            'i-chart',      null],
     ['reports',           'Reports Generation',   'i-file-chart', null],
 ];
 // Sits at the bottom of the drawer, apart from the standard modules.
-$navManageUsers = ['manage-users', 'Manage Users', 'i-users', null];
+$navManageUsers = ['manage-users', 'Manage Users', 'i-users', 'user-management.php'];
+require_once __DIR__ . '/user_admin.php';
+$pending = um_pending_counts();                         // access requests + password requests waiting
+$pendingTotal = $pending['requests'] + $pending['resets'];
 ?>
-<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<svg class="sprite" width="0" height="0" aria-hidden="true">
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
   <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
   <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></symbol>
@@ -58,7 +61,8 @@ $navManageUsers = ['manage-users', 'Manage Users', 'i-users', null];
     <div class="account" id="account">
       <button class="icon-btn round" id="accountBtn" type="button" aria-label="Account menu" aria-haspopup="menu" aria-expanded="false"><svg class="ic"><use href="#i-chevron"/></svg></button>
       <div class="account-pop" id="accountPop" role="menu" hidden>
-        <p class="account-email"><b><?= h($admin['full_name']) ?></b><br><?= h($admin['id']) ?> &middot; <?= h($admin['email']) ?></p>
+        <p class="account-email"><b><?= h($admin['full_name']) ?></b><br><?= h($admin['code']) ?> &middot; <?= h($admin['email']) ?></p>
+        <a class="account-link" href="../change-password.php" role="menuitem">Change password</a>
         <button class="logout-btn" type="button" role="menuitem" data-logout>Log out</button>
       </div>
     </div>
@@ -79,7 +83,7 @@ $navManageUsers = ['manage-users', 'Manage Users', 'i-users', null];
 
   <div class="drawer-bottom">
     <?php [$key, $label, $icon, $href] = $navManageUsers; ?>
-    <button class="nav-item" type="button" data-todo><svg class="ic"><use href="#<?= h($icon) ?>"/></svg><?= h($label) ?></button>
+    <a class="nav-item<?= $key === $shellActive ? ' is-active' : '' ?>" href="<?= h($href) ?>"<?= $key === $shellActive ? ' aria-current="page"' : '' ?>><svg class="ic"><use href="#<?= h($icon) ?>"/></svg><?= h($label) ?><?php if ($pendingTotal > 0): ?><span class="nav-badge" title="Waiting for review"><?= (int) $pendingTotal ?></span><?php endif; ?></a>
   </div>
 </nav>
 

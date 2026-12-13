@@ -6,8 +6,8 @@
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const num = (n) => Number(n).toLocaleString('en-US', { maximumFractionDigits: 1 });
 
-  async function loadBins() {
-    const res = await fetch('../api/bins.php');
+  async function loadBins(background = false) {
+    const res = await fetch('../api/bins.php', { cache: 'no-store', headers: background ? { 'X-Live': '1' } : {} });
     if (res.status === 401) { window.location.href = '../login.php?role=admin'; throw new Error('Session expired.'); }
     const data = await res.json().catch(() => null);
     if (!res.ok || !data) throw new Error((data && data.error) || `The server answered with status ${res.status}.`);
@@ -63,6 +63,19 @@
   $('#binsClose').addEventListener('click', () => setBinsOpen(false));
   $('#binsModal').addEventListener('mousedown', (e) => { if (e.target.id === 'binsModal') setBinsOpen(false); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#binsModal').hidden) setBinsOpen(false); });
+
+  /* ---------- Live refresh ---------- */
+  let shown = '';
+  setInterval(() => {
+    if (document.hidden) return;
+    loadBins(true).then((bins) => {
+      const now = JSON.stringify(bins);
+      if (now === shown) return;
+      shown = now;
+      renderStatus(bins);
+      if (!$('#binsModal').hidden) renderBins(bins);
+    }).catch(() => { $('#sysDot').className = 'status-dot'; $('#sysText').textContent = 'Status unavailable'; shown = ''; });
+  }, 3000);
 
   /* ---------- On load: fill the status line ---------- */
   loadBins().then(renderStatus).catch(() => {
