@@ -103,7 +103,7 @@
   async function loadBin() {
     const mine = ++seq.bin;
     try {
-      const data = await api('bin.php', { params: { bin_id: state.binId } });
+      const data = await api('bin.php', { params: { bin_code: state.binId } });
       if (mine !== seq.bin) return;
       clearError();
       renderBin(data.bin, data.predicted);
@@ -185,7 +185,7 @@
   async function loadTotals() {
     const mine = ++seq.total;
     try {
-      const d = await api('deposit_total.php', { params: { bin_id: state.binId, range: state.totalRange } });
+      const d = await api('deposit_total.php', { params: { bin_code: state.binId, range: state.totalRange } });
       if (mine !== seq.total) return;
       $('#totalWeight').textContent = `${fixed(d.total_weight_kg, 1)} kg`;
       $('#totalVolume').textContent = `${fixed(d.total_volume_l, 2)} L`;
@@ -227,7 +227,7 @@
     syncTabs();
     try {
       const d = await api('deposit_list.php', {
-        params: { bin_id: state.binId, range: state.listRange, from: state.listFrom, to: state.listTo },
+        params: { bin_code: state.binId, range: state.listRange, from: state.listFrom, to: state.listTo },
       });
       if (mine !== seq.list) return;
 
@@ -237,7 +237,7 @@
       }
       list.innerHTML = d.deposits.map((x) => `
         <li>
-          <div class="dep-src"><strong>${esc(x.source)}</strong><span>${esc(fmtStamp(x.deposited_at))}</span></div>
+          <div class="dep-src${x.verified ? '' : ' is-unverified'}"><strong>${esc(x.source)}</strong><span>${esc(fmtStamp(x.deposited_at))}</span></div>
           <span class="dep-wt mono">+ ${fixed(x.weight_kg, 1)} kg</span>
         </li>`).join('');
       if (d.truncated) {
@@ -315,7 +315,7 @@
 
   async function confirmPickup() {
     const payload = {
-      bin_id: state.bin.id,
+      bin_code: state.bin.id,
       priority: $('#pkPriority').value,
       scheduled_time: $('#pkTime').value,
       instructions: $('#pkNotes').value.trim(),
@@ -429,9 +429,9 @@
         const id = state.binId;
         const [all, one, total, list] = await Promise.all([
           ask('bins.php', {}),
-          ask('bin.php', { bin_id: id }),
-          ask('deposit_total.php', { bin_id: id, range: state.totalRange }),
-          ask('deposit_list.php', { bin_id: id, range: state.listRange, from: state.listFrom, to: state.listTo }),
+          ask('bin.php', { bin_code: id }),
+          ask('deposit_total.php', { bin_code: id, range: state.totalRange }),
+          ask('deposit_list.php', { bin_code: id, range: state.listRange, from: state.listFrom, to: state.listTo }),
         ]);
         const now = JSON.stringify([all, one, total, list]);
         if (id === state.binId && now !== signature) {

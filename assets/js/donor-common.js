@@ -19,7 +19,7 @@
 
   function showDeposit(d) {
     openModal(`<h2 id="modalTitle">${esc(d.code)}</h2>
-      ${summary([['Smart bin', `${d.bin_id} • ${d.location}`], ['Date', stamp(d.created_at)], ['Volume', `${num(d.liters)} L${d.status === 'pending' ? ' (your estimate)' : ''}`],
+      ${summary([['Smart bin', `${d.bin_code} • ${d.location}`], ['Scanned', stamp(d.created_at)], ['Volume', d.liters === null ? (d.status === 'pending' ? 'Waiting for the bin reading' : '—') : `${num(d.liters)} L`],
         ['BioPoints', d.points === null ? '—' : `+${pts(d.points)}`], ['Status', d.status[0].toUpperCase() + d.status.slice(1)]])}
       <div class="actions"><button type="button" class="btn" data-close>Close</button></div>`);
   }

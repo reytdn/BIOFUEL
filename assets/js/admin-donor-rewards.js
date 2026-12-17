@@ -105,16 +105,16 @@
 
   function renderDonors() {
     const q = S.search.trim().toLowerCase();
-    const rows = S.data.donors.filter((x) => !q || `${x.name} ${x.person} ${x.id} ${x.email}`.toLowerCase().includes(q));
+    const rows = S.data.donors.filter((x) => !q || `${x.name} ${x.person} ${x.code} ${x.email}`.toLowerCase().includes(q));
     $('#donorRows').innerHTML = rows.map((x) => `
       <tr>
         <td><span class="rank">${x.rank}</span></td>
-        <td class="donor"><b>${esc(x.name)}</b><small>${esc(x.person)} &bull; ${esc(x.id)}</small></td>
+        <td class="donor"><b>${esc(x.name)}</b><small>${esc(x.person)} &bull; ${esc(x.code)}</small></td>
         <td class="num">${n(x.liters, 1)} L</td>
         <td class="num">${n(x.points)} pts</td>
         <td class="num">${n(x.balance)} pts</td>
         <td><span class="tier ${tierClass(x.tier)}">${esc(x.tier)}</span></td>
-        <td><button class="mini" type="button" data-adjust="${esc(x.id)}">Adjust</button></td>
+        <td><button class="mini" type="button" data-adjust="${x.id}">Adjust</button></td>
       </tr>`).join('') || `<tr><td colspan="7" class="empty">${q ? 'No donor matches your search.' : 'No donors yet.'}</td></tr>`;
   }
 
@@ -268,7 +268,7 @@
 
   $('#donorRows').addEventListener('click', (e) => {
     const b = e.target.closest('[data-adjust]');
-    if (b) adjustDialog(S.data.donors.find((x) => x.id === b.dataset.adjust));
+    if (b) adjustDialog(S.data.donors.find((x) => x.id === Number(b.dataset.adjust)));
   });
 
   /* Export menu */

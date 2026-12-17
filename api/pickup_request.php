@@ -6,15 +6,15 @@ require_once __DIR__ . '/../includes/helpers.php';
 require_once __DIR__ . '/../includes/auth.php';
 
 /**
- * POST api/pickup_request.php   (JSON body)
- *   { "bin_id": "BIN-001", "priority": "standard|high|urgent",
+ * POST api/pickup_request.php   (JSON body)   admins and operators
+ *   { "bin_code": "BIN-001", "priority": "standard|high|urgent",
  *     "scheduled_time": "2026-12-03T17:00", "instructions": "optional text" }
  *
  * STATUS: validated and ready, but it will NOT touch the database while
  * PICKUP_WRITES_ENABLED is false (config/config.php).
  */
 run_api(function () {
-    $admin = require_admin_api();
+    $requester = require_roles_api(['admin', 'operator']);
 
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
         json_error('Use POST.', 405);
@@ -29,9 +29,9 @@ run_api(function () {
     }
 
     /* ---------- validate ---------- */
-    $binId = strtoupper(trim((string) ($in['bin_id'] ?? '')));
-    if (!preg_match('/^[A-Z0-9-]{1,10}$/', $binId)) {
-        json_error('A valid bin_id is required.', 422);
+    $binCode = strtoupper(trim((string) ($in['bin_code'] ?? '')));
+    if (!preg_match('/^[A-Z0-9-]{1,10}$/', $binCode)) {
+        json_error('A valid bin_code is required.', 422);
     }
 
     $priority = (string) ($in['priority'] ?? 'standard');
@@ -53,10 +53,10 @@ run_api(function () {
         json_error('Instructions must be 500 characters or fewer.', 422);
     }
 
-    $requesterId = $admin['id']; // the signed-in admin
+    $requesterId = $requester['id']; // the signed-in admin or operator (credential_id)
 
     $payload = [
-        'bin_id'         => $binId,
+        'bin_code'       => $binCode,
         'requester_id'   => $requesterId,
         'priority'       => $priority,
         'scheduled_time' => $scheduled->format('Y-m-d H:i:s'),
@@ -78,8 +78,8 @@ run_api(function () {
 
     try {
         // 1. The bin must exist; snapshot its load so the request keeps a record of it.
-        $stmt = $pdo->prepare('SELECT bin_current_volume FROM bin WHERE bin_id = ? FOR UPDATE');
-        $stmt->execute([$payload['bin_id']]);
+        $stmt = $pdo->prepare('SELECT bin_id, bin_current_volume FROM bin WHERE bin_code = ? FOR UPDATE');
+        $stmt->execute([$payload['bin_code']]);
         $bin = $stmt->fetch();
         if (!$bin) {
             $pdo->rollBack();
@@ -91,29 +91,29 @@ run_api(function () {
             "SELECT COUNT(*) FROM pickup_request
               WHERE pickup_bin_id = ? AND pickup_status IN ('scheduled', 'en_route')"
         );
-        $stmt->execute([$payload['bin_id']]);
+        $stmt->execute([(int) $bin['bin_id']]);
         if ((int) $stmt->fetchColumn() > 0) {
             $pdo->rollBack();
             json_error('This bin already has an open pickup request.', 409);
         }
 
-        // 3. Create the request (status defaults to 'scheduled').
+        // 3. Create the request (status defaults to 'scheduled') with its readable code, PU-26-0001.
+        $pickupCode = sequence_code($pdo, 'PU', 4);
         $stmt = $pdo->prepare(
             'INSERT INTO pickup_request
-                    (pickup_bin_id, pickup_requester_id, pickup_priority,
+                    (pickup_code, pickup_bin_id, pickup_requester_id, pickup_priority,
                      pickup_instructions, pickup_scheduled_time, pickup_load_volume)
-             VALUES (?, ?, ?, ?, ?, ?)'
+             VALUES (?, ?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
-            $payload['bin_id'],
+            $pickupCode,
+            (int) $bin['bin_id'],
             $payload['requester_id'],
             $payload['priority'],
             $payload['instructions'],
             $payload['scheduled_time'],
             $bin['bin_current_volume'],
         ]);
-        $pickupId = (int) $pdo->lastInsertId();
-
         $pdo->commit();
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) {
@@ -122,5 +122,5 @@ run_api(function () {
         throw $e;
     }
 
-    json_out(['saved' => true, 'pickup_id' => $pickupId, 'payload' => $payload], 201);
+    json_out(['saved' => true, 'pickup_code' => $pickupCode, 'payload' => $payload], 201);
 });

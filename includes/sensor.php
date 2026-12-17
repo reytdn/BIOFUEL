@@ -24,10 +24,10 @@ function sync_sensor(): void
     $data = $json === false ? null : json_decode($json, true);
 
     if (!is_array($data) || !is_numeric($data['level_percent'] ?? null)) {
-        db()->prepare("UPDATE bin SET bin_status = 'offline' WHERE bin_id = ?")->execute([ESP32_BIN_ID]);
+        db()->prepare("UPDATE bin SET bin_status = 'offline' WHERE bin_code = ?")->execute([ESP32_BIN_ID]);   // ESP32_BIN_ID is the bin code, e.g. BIN-001
         return;
     }
     $level = max(0.0, min(100.0, (float) $data['level_percent']));
-    db()->prepare("UPDATE bin SET bin_status = 'online', bin_current_volume = ROUND(bin_capacity * ? / 100, 2) WHERE bin_id = ?")
+    db()->prepare("UPDATE bin SET bin_status = 'online', bin_current_volume = ROUND(bin_capacity * ? / 100, 2) WHERE bin_code = ?")
         ->execute([$level, ESP32_BIN_ID]);
 }

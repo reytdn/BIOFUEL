@@ -12,13 +12,17 @@
 
 USE bioloop;
 
--- Make sure the next admin created gets ...26002, not 26001 again.
-INSERT INTO account_counters (access_level, year_code, last_number) VALUES ('admin', '26', 1)
+SET @yy = DATE_FORMAT(CURDATE(), '%y');   -- ADM-MR + year + 001
+
+-- Make sure the next admin created gets ...002, not 001 again.
+INSERT INTO code_counters (counter_key, year_code, last_number) VALUES ('ADM', @yy, 1)
 ON DUPLICATE KEY UPDATE last_number = GREATEST(last_number, 1);
 
-INSERT IGNORE INTO user_credentials (account_id, email, password_hash, access_level)
-VALUES ('ADM-MR26001', 'maria.reyes@bioloop.test', '$2y$12$eG5EDRNaY9P3vCDFFCDgDOFymSdshxPL.nr4uGZkE76YlsnSAcaJu', 'admin');
+INSERT IGNORE INTO user_credentials (email, password_hash, access_level)
+VALUES ('maria.reyes@bioloop.test', '$2y$12$eG5EDRNaY9P3vCDFFCDgDOFymSdshxPL.nr4uGZkE76YlsnSAcaJu', 'admin');
 
-INSERT IGNORE INTO admin_accounts (admin_id, first_name, middle_name, last_name, suffix, affiliation_id)
-VALUES ('ADM-MR26001', 'Maria', NULL, 'Reyes', NULL,
-        (SELECT affiliation_id FROM affiliation WHERE access_level = 'admin' AND affiliation_name = 'Data Team'));
+INSERT IGNORE INTO admin_accounts (credential_id, account_code, first_name, last_name, affiliation_id)
+SELECT c.credential_id, CONCAT('ADM-MR', @yy, '001'), 'Maria', 'Reyes', f.affiliation_id
+  FROM user_credentials c
+  JOIN affiliation f ON f.access_level = 'admin' AND f.affiliation_name = 'Data Team'
+ WHERE c.email = 'maria.reyes@bioloop.test';

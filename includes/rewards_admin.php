@@ -35,16 +35,17 @@ function admin_rewards_state(string $range): array
 
     // ---- Donors, ranked by points earned in the period ----
     $s = $pdo->prepare(
-        'SELECT a.donor_id, a.first_name, a.last_name, f.affiliation_name, u.email,
-                COALESCE((SELECT SUM(delta) FROM point_ledger WHERE donor_id = a.donor_id), 0) AS balance,
-                COALESCE((SELECT SUM(delta) FROM point_ledger WHERE donor_id = a.donor_id AND ' . EARNED_SQL . '), 0) AS lifetime,
-                COALESCE((SELECT SUM(delta) FROM point_ledger WHERE donor_id = a.donor_id AND ' . EARNED_SQL . ' AND created_at >= ?), 0) AS period_pts,
-                COALESCE((SELECT SUM(liters) FROM donor_deposit WHERE donor_id = a.donor_id AND status = \'verified\' AND reviewed_at >= ?), 0) AS period_liters
+        'SELECT a.credential_id AS donor_id, a.account_code, a.first_name, a.last_name, f.affiliation_name, u.email,
+                COALESCE((SELECT SUM(delta) FROM point_ledger WHERE donor_id = a.credential_id), 0) AS balance,
+                COALESCE((SELECT SUM(delta) FROM point_ledger WHERE donor_id = a.credential_id AND ' . EARNED_SQL . '), 0) AS lifetime,
+                COALESCE((SELECT SUM(delta) FROM point_ledger WHERE donor_id = a.credential_id AND ' . EARNED_SQL . ' AND created_at >= ?), 0) AS period_pts,
+                COALESCE((SELECT SUM(x.deposit_volume) FROM donor_deposit dd JOIN deposit x ON x.deposit_id = dd.deposit_id
+                           WHERE dd.donor_id = a.credential_id AND dd.status = \'verified\' AND dd.reviewed_at >= ?), 0) AS period_liters
            FROM donor_accounts a
            JOIN affiliation f      ON f.affiliation_id = a.affiliation_id
-           JOIN user_credentials u ON u.account_id = a.donor_id
+           JOIN user_credentials u ON u.credential_id = a.credential_id
           WHERE u.is_active = 1
-          ORDER BY period_pts DESC, lifetime DESC, a.donor_id'
+          ORDER BY period_pts DESC, lifetime DESC, a.credential_id'
     );
     $s->execute([$from, $from]);
     $donors = [];
@@ -52,7 +53,8 @@ function admin_rewards_state(string $range): array
         $tier = tier_for((int) $r['lifetime']);
         $donors[] = [
             'rank'     => $i + 1,
-            'id'       => $r['donor_id'],
+            'id'       => (int) $r['donor_id'],      // credential_id: what actions send back
+            'code'     => $r['account_code'],        // readable account ID: what people see
             'name'     => $r['affiliation_name'],
             'person'   => donor_full_name($r),
             'email'    => $r['email'],
@@ -77,7 +79,10 @@ function admin_rewards_state(string $range): array
     $s->execute([$from]);
     [$redeemed, $spent] = array_map('intval', $s->fetch(PDO::FETCH_NUM));
 
-    $s = $pdo->prepare("SELECT COALESCE(SUM(liters), 0) FROM donor_deposit WHERE status = 'verified' AND reviewed_at >= ?");
+    $s = $pdo->prepare(
+        "SELECT COALESCE(SUM(x.deposit_volume), 0) FROM donor_deposit dd JOIN deposit x ON x.deposit_id = dd.deposit_id
+          WHERE dd.status = 'verified' AND dd.reviewed_at >= ?"
+    );
     $s->execute([$from]);
     $liters = round((float) $s->fetchColumn(), 2);
 
@@ -103,7 +108,8 @@ function admin_rewards_state(string $range): array
     $claims = array_map(fn ($r) => [
         'id'         => (int) $r['claim_id'],
         'code'       => $r['claim_code'],
-        'donor_id'   => $r['donor_id'],
+        'donor_id'   => (int) $r['donor_id'],
+        'donor_code' => $r['account_code'],
         'donor'      => $r['affiliation_name'],
         'person'     => donor_full_name($r),
         'reward'     => $r['reward_name'],
@@ -113,9 +119,9 @@ function admin_rewards_state(string $range): array
         'handled_at' => $r['handled_at'],
     ], $pdo->query(
         "SELECT c.claim_id, c.claim_code, c.donor_id, c.reward_name, c.cost, c.status, c.created_at, c.handled_at,
-                a.first_name, a.last_name, f.affiliation_name
+                a.account_code, a.first_name, a.last_name, f.affiliation_name
            FROM reward_claim c
-           JOIN donor_accounts a ON a.donor_id = c.donor_id
+           JOIN donor_accounts a ON a.credential_id = c.donor_id
            JOIN affiliation f    ON f.affiliation_id = a.affiliation_id
           ORDER BY (c.status = 'pending') DESC, c.created_at DESC, c.claim_id DESC
           LIMIT 40"
@@ -142,7 +148,7 @@ function admin_rewards_state(string $range): array
 
 /* ---------- Catalog ---------- */
 
-function save_reward(string $adminId, ?int $id, string $name, int $cost, string $description, ?int $stock, bool $active): string
+function save_reward(int $adminId, ?int $id, string $name, int $cost, string $description, ?int $stock, bool $active): string
 {
     $name = trim($name);
     $description = trim($description);
@@ -182,7 +188,7 @@ function save_reward(string $adminId, ?int $id, string $name, int $cost, string 
     }
 }
 
-function set_reward_active(string $adminId, int $id, bool $active): string
+function set_reward_active(int $adminId, int $id, bool $active): string
 {
     $pdo = db();
     $pdo->prepare('UPDATE reward SET is_active = ?, updated_at = ?, updated_by = ? WHERE reward_id = ?')
@@ -217,7 +223,7 @@ function delete_reward(int $id): string
 /* ---------- Points rule and tiers ---------- */
 
 /** $tiers: list of ['id' => int, 'min' => int] for every tier, in any order. The lowest tier must start at 0. */
-function save_rule(string $adminId, int $rate, array $tiers): string
+function save_rule(int $adminId, int $rate, array $tiers): string
 {
     if ($rate < 1 || $rate > 1000) {
         throw new ApiError('Points per liter must be from 1 to 1,000.');
@@ -260,7 +266,7 @@ function save_rule(string $adminId, int $rate, array $tiers): string
 /* ---------- Redemptions ---------- */
 
 /** Marks a pending redemption as handed over, or cancels it (points and stock go back). */
-function update_claim(string $adminId, int $claimId, string $status): string
+function update_claim(int $adminId, int $claimId, string $status): string
 {
     if (!in_array($status, ['claimed', 'cancelled'], true)) {
         throw new ApiError('Unknown status.');
@@ -284,8 +290,8 @@ function update_claim(string $adminId, int $claimId, string $status): string
             return $c['claim_code'] . ' marked as claimed.';
         }
 
-        $pdo->prepare('INSERT INTO point_ledger (donor_id, delta, reason, reference, created_at) VALUES (?, ?, ?, ?, ?)')
-            ->execute([$c['donor_id'], (int) $c['cost'], 'Refund: ' . $c['reward_name'], REFUND_PREFIX . $c['claim_code'], now_sql()]);
+        $pdo->prepare('INSERT INTO point_ledger (donor_id, type_id, delta, reason, reference, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+            ->execute([$c['donor_id'], ledger_type('refund'), (int) $c['cost'], 'Refund: ' . $c['reward_name'], REFUND_PREFIX . $c['claim_code'], now_sql()]);
         $pdo->prepare('UPDATE reward SET stock = stock + 1 WHERE reward_id = ? AND stock IS NOT NULL')->execute([(int) $c['reward_id']]);
         notify_donor($c['donor_id'], 'rewards', 'Redemption cancelled', sprintf('%s (%s) was cancelled. %d BioPoints were returned.', $c['reward_name'], $c['claim_code'], $c['cost']));
         return $c['claim_code'] . ' cancelled. ' . $c['cost'] . ' points returned to the donor.';
@@ -294,7 +300,7 @@ function update_claim(string $adminId, int $claimId, string $status): string
 
 /* ---------- Manual points ---------- */
 
-function adjust_points(string $adminId, string $donorId, int $delta, string $reason): string
+function adjust_points(int $adminId, int $donorId, int $delta, string $reason): string
 {
     $reason = trim($reason);
     if ($delta === 0 || abs($delta) > 10000) {
@@ -304,7 +310,7 @@ function adjust_points(string $adminId, string $donorId, int $delta, string $rea
         throw new ApiError('Enter a reason (up to 90 characters).');
     }
     return in_transaction(function (PDO $pdo) use ($donorId, $delta, $reason) {
-        $s = $pdo->prepare('SELECT donor_id FROM donor_accounts WHERE donor_id = ? FOR UPDATE');
+        $s = $pdo->prepare('SELECT credential_id FROM donor_accounts WHERE credential_id = ? FOR UPDATE');
         $s->execute([$donorId]);
         if ($s->fetchColumn() === false) {
             throw new ApiError('Donor not found.', 404);
@@ -314,8 +320,8 @@ function adjust_points(string $adminId, string $donorId, int $delta, string $rea
             throw new ApiError(sprintf('That would take the balance below zero (current balance %d).', $balance), 409);
         }
         $ref = ADJUST_PREFIX . strtoupper(bin2hex(random_bytes(4)));
-        $pdo->prepare('INSERT INTO point_ledger (donor_id, delta, reason, reference, created_at) VALUES (?, ?, ?, ?, ?)')
-            ->execute([$donorId, $delta, 'Admin adjustment: ' . $reason, $ref, now_sql()]);
+        $pdo->prepare('INSERT INTO point_ledger (donor_id, type_id, delta, reason, reference, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+            ->execute([$donorId, ledger_type('adjustment'), $delta, 'Admin adjustment: ' . $reason, $ref, now_sql()]);
         notify_donor(
             $donorId,
             'points',

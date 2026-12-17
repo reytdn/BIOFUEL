@@ -7,30 +7,25 @@ require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/bins.php';
 require_once __DIR__ . '/rewards.php';
 
-function deposit_code(int $id): string
-{
-    return sprintf('DEP-%04d', $id);
-}
-
 function now_sql(): string
 {
     return date('Y-m-d H:i:s');
 }
 
-function donor_balance(string $donorId): int
+function donor_balance(int $donorId): int
 {
     $s = db()->prepare('SELECT COALESCE(SUM(delta), 0) FROM point_ledger WHERE donor_id = ?');
     $s->execute([$donorId]);
     return (int) $s->fetchColumn();
 }
 
-function notify_donor(string $donorId, string $kind, string $title, string $body): void
+function notify_donor(int $donorId, string $kind, string $title, string $body): void
 {
     db()->prepare('INSERT INTO notification (donor_id, kind, title, body, created_at) VALUES (?, ?, ?, ?, ?)')
         ->execute([$donorId, $kind, $title, $body, now_sql()]);
 }
 
-function donor_alerts(string $donorId): array
+function donor_alerts(int $donorId): array
 {
     $s = db()->prepare('SELECT sms, in_app, reward_reminders FROM donor_alert_setting WHERE donor_id = ?');
     $s->execute([$donorId]);
@@ -38,41 +33,50 @@ function donor_alerts(string $donorId): array
     return ['sms' => (bool) $r['sms'], 'in_app' => (bool) $r['in_app'], 'reward_reminders' => (bool) $r['reward_reminders']];
 }
 
-/** Everything the donor pages show. One request keeps every figure consistent. */
-function donor_state(string $donorId): array
+/**
+ * Everything the donor pages show. One request keeps every figure consistent.
+ * A deposit here is the donor's QR scan. Its volume comes from the detected deposit it was matched with,
+ * so liters stay empty (null) until an operator verifies it.
+ */
+function donor_state(int $donorId): array
 {
     $pdo = db();
 
     $s = $pdo->prepare(
-        'SELECT d.entry_id, d.bin_id, d.liters, d.status, d.points, d.created_at, l.location_name
+        'SELECT d.entry_code, b.bin_code, d.status, pl.delta AS points, d.scanned_at, l.location_name,
+                x.deposit_volume, x.deposited_at
            FROM donor_deposit d
            JOIN bin b ON b.bin_id = d.bin_id
            JOIN location l ON l.location_id = b.location_id
+           LEFT JOIN deposit x ON x.deposit_id = d.deposit_id
+           LEFT JOIN point_ledger pl ON pl.reference = d.entry_code AND pl.donor_id = d.donor_id
           WHERE d.donor_id = ?
-          ORDER BY d.created_at DESC, d.entry_id DESC'
+          ORDER BY d.scanned_at DESC, d.entry_id DESC'
     );
     $s->execute([$donorId]);
     $deposits = array_map(fn ($r) => [
-        'code'       => deposit_code((int) $r['entry_id']),
-        'bin_id'     => $r['bin_id'],
-        'location'   => $r['location_name'],
-        'liters'     => (float) $r['liters'],
-        'status'     => $r['status'],
-        'points'     => $r['points'] === null ? null : (int) $r['points'],
-        'created_at' => $r['created_at'],
+        'code'        => $r['entry_code'],
+        'bin_code'    => $r['bin_code'],
+        'location'    => $r['location_name'],
+        'liters'      => $r['deposit_volume'] === null ? null : (float) $r['deposit_volume'],
+        'status'      => $r['status'],
+        'points'      => $r['points'] === null ? null : (int) $r['points'],
+        'created_at'  => $r['scanned_at'],      // when the QR code was scanned
+        'detected_at' => $r['deposited_at'],    // when the sensor detected the oil (null until matched)
     ], $s->fetchAll());
 
     $verified = array_values(array_filter($deposits, fn ($d) => $d['status'] === 'verified'));
 
     $s = $pdo->prepare(
-        'SELECT ledger_id, delta, reason, reference, created_at FROM point_ledger
-          WHERE donor_id = ? ORDER BY created_at DESC, ledger_id DESC'
+        'SELECT p.ledger_id, p.delta, p.reason, p.reference, p.created_at, t.counts_as_earned FROM point_ledger p
+           JOIN ledger_entry_type t ON t.type_id = p.type_id
+          WHERE p.donor_id = ? ORDER BY p.created_at DESC, p.ledger_id DESC'
     );
     $s->execute([$donorId]);
     $ledger = $s->fetchAll();
     $balance = array_sum(array_map(fn ($r) => (int) $r['delta'], $ledger));
     // Refunds (cancelled redemptions) give points back but are not "earned", so they don't count toward the tier.
-    $earned  = array_sum(array_map(fn ($r) => str_starts_with((string) $r['reference'], REFUND_PREFIX) ? 0 : max(0, (int) $r['delta']), $ledger));
+    $earned  = array_sum(array_map(fn ($r) => (int) $r['counts_as_earned'] ? max(0, (int) $r['delta']) : 0, $ledger));
 
     $s = $pdo->prepare(
         'SELECT notification_id, kind, title, body, created_at, read_at FROM notification
@@ -119,9 +123,9 @@ function donor_state(string $donorId): array
     $s = $pdo->prepare(
         'SELECT p.donor_id, f.affiliation_name, SUM(p.delta) AS pts
            FROM point_ledger p
-           JOIN donor_accounts a ON a.donor_id = p.donor_id
+           JOIN donor_accounts a ON a.credential_id = p.donor_id
            JOIN affiliation f ON f.affiliation_id = a.affiliation_id
-          WHERE p.delta > 0 AND p.reference NOT LIKE \'REF-%\' AND p.created_at >= ?
+          WHERE p.' . EARNED_SQL . ' AND p.created_at >= ?
           GROUP BY p.donor_id, f.affiliation_name
           ORDER BY pts DESC, p.donor_id'
     );
@@ -129,7 +133,7 @@ function donor_state(string $donorId): array
     $board = [];
     $mine  = null;
     foreach ($s->fetchAll() as $i => $r) {
-        $row = ['rank' => $i + 1, 'name' => $r['affiliation_name'], 'points' => (int) $r['pts'], 'you' => $r['donor_id'] === $donorId];
+        $row = ['rank' => $i + 1, 'name' => $r['affiliation_name'], 'points' => (int) $r['pts'], 'you' => (int) $r['donor_id'] === $donorId];
         if ($row['you']) {
             $mine = $row;
         }
@@ -171,14 +175,14 @@ function donor_state(string $donorId): array
     $bins = array_map(function ($r) {
         $fill = fill_percent((float) $r['bin_current_volume'], (float) $r['bin_capacity']);
         return [
-            'id'       => $r['bin_id'],
+            'id'       => $r['bin_code'],
             'location' => $r['location_name'],
             'fill_pct' => $fill,
             'online'   => $r['bin_status'] === 'online',
         ];
     }, $pdo->query(
-        'SELECT b.bin_id, b.bin_status, b.bin_capacity, b.bin_current_volume, l.location_name
-           FROM bin b JOIN location l ON l.location_id = b.location_id ORDER BY b.bin_id'
+        'SELECT b.bin_code, b.bin_status, b.bin_capacity, b.bin_current_volume, l.location_name
+           FROM bin b JOIN location l ON l.location_id = b.location_id ORDER BY b.bin_code'
     )->fetchAll());
 
     return [
@@ -211,18 +215,21 @@ function donor_state(string $donorId): array
     ];
 }
 
-/** Records a pending deposit and returns its code. */
-function record_donor_deposit(string $donorId, string $binId, float $liters): string
+/**
+ * Records a donor's QR scan as a pending deposit and returns its code (DEP-26-000001).
+ * No volume is entered: the bin's sensor measures the pour, and an operator matches the scan with it.
+ */
+function record_donor_deposit(int $donorId, string $binCode): string
 {
-    return in_transaction(function (PDO $pdo) use ($donorId, $binId, $liters) {
-        $s = $pdo->prepare('SELECT bin_status FROM bin WHERE bin_id = ?');
-        $s->execute([$binId]);
-        $status = $s->fetchColumn();
-        if ($status === false) {
+    return in_transaction(function (PDO $pdo) use ($donorId, $binCode) {
+        $s = $pdo->prepare('SELECT bin_id, bin_status FROM bin WHERE bin_code = ?');
+        $s->execute([$binCode]);
+        $bin = $s->fetch();
+        if (!$bin) {
             throw new ApiError('That bin does not exist.', 404);
         }
-        if ($status !== 'online') {
-            throw new ApiError($binId . ' is offline. Choose another bin.');
+        if ($bin['bin_status'] !== 'online') {
+            throw new ApiError($binCode . ' is offline. Choose another bin.');
         }
         $s = $pdo->prepare("SELECT COUNT(*) FROM donor_deposit WHERE donor_id = ? AND status = 'pending'");
         $s->execute([$donorId]);
@@ -230,20 +237,20 @@ function record_donor_deposit(string $donorId, string $binId, float $liters): st
             throw new ApiError('You already have 5 deposits waiting for verification.', 409);
         }
 
-        $pdo->prepare('INSERT INTO donor_deposit (donor_id, bin_id, liters, created_at) VALUES (?, ?, ?, ?)')
-            ->execute([$donorId, $binId, $liters, now_sql()]);
-        $code = deposit_code((int) $pdo->lastInsertId());
-        notify_donor($donorId, 'deposits', 'Deposit recorded', sprintf('%s (%.1f L) is waiting for verification.', $code, $liters));
+        $code = sequence_code($pdo, 'DEP', 6);
+        $pdo->prepare('INSERT INTO donor_deposit (entry_code, donor_id, bin_id, scanned_at) VALUES (?, ?, ?, ?)')
+            ->execute([$code, $donorId, (int) $bin['bin_id'], now_sql()]);
+        notify_donor($donorId, 'deposits', 'Scan recorded', sprintf('%s at %s is waiting for verification.', $code, $binCode));
         return $code;
     });
 }
 
 /** Spends points on a reward. */
-function redeem_reward(string $donorId, int $rewardId): array
+function redeem_reward(int $donorId, int $rewardId): array
 {
     return in_transaction(function (PDO $pdo) use ($donorId, $rewardId) {
         // Locking the donor's row makes two quick clicks wait for each other, so points can't be spent twice.
-        $s = $pdo->prepare('SELECT donor_id FROM donor_accounts WHERE donor_id = ? FOR UPDATE');
+        $s = $pdo->prepare('SELECT credential_id FROM donor_accounts WHERE credential_id = ? FOR UPDATE');
         $s->execute([$donorId]);
 
         // FOR UPDATE: two donors redeeming the last item at the same moment can't both get it.
@@ -263,8 +270,8 @@ function redeem_reward(string $donorId, int $rewardId): array
         }
 
         $code = 'BL-' . strtoupper(bin2hex(random_bytes(4)));
-        $pdo->prepare('INSERT INTO point_ledger (donor_id, delta, reason, reference, created_at) VALUES (?, ?, ?, ?, ?)')
-            ->execute([$donorId, -$cost, 'Redeemed ' . $reward['reward_name'], $code, now_sql()]);
+        $pdo->prepare('INSERT INTO point_ledger (donor_id, type_id, delta, reason, reference, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+            ->execute([$donorId, ledger_type('redemption'), -$cost, 'Redeemed ' . $reward['reward_name'], $code, now_sql()]);
         $pdo->prepare('INSERT INTO reward_claim (claim_code, donor_id, reward_id, reward_name, cost, created_at) VALUES (?, ?, ?, ?, ?, ?)')
             ->execute([$code, $donorId, $rewardId, $reward['reward_name'], $cost, now_sql()]);
         if ($reward['stock'] !== null) {

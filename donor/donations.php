@@ -32,7 +32,7 @@ require __DIR__ . '/../includes/portal_top.php';
         <table>
           <thead><tr>
             <th><button type="button" data-sort="code">DEPOSIT</button></th><th><button type="button" data-sort="created_at">DATE</button></th>
-            <th><button type="button" data-sort="bin_id">SMART BIN</button></th><th><button type="button" data-sort="liters">VOLUME</button></th>
+            <th><button type="button" data-sort="bin_code">SMART BIN</button></th><th><button type="button" data-sort="liters">VOLUME</button></th>
             <th><button type="button" data-sort="points">POINTS</button></th><th>STATUS</th>
           </tr></thead>
           <tbody id="tbody"></tbody>

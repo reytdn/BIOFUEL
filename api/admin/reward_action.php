@@ -40,7 +40,7 @@ run_api(function () {
         case 'points_adjust':
             $message = adjust_points(
                 $adminId,
-                (string) ($in['donor_id'] ?? ''),
+                (int) ($in['donor_id'] ?? 0),
                 is_numeric($in['delta'] ?? null) ? (int) $in['delta'] : 0,
                 (string) ($in['reason'] ?? '')
             );

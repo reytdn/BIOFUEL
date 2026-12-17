@@ -7,7 +7,7 @@ $scripts = ['donor-common.js', 'donor-scan.js'];
 require __DIR__ . '/../includes/portal_top.php';
 ?>
   <div class="heading">
-    <div><h1>Scan bin QR</h1><p class="muted">Scan the QR code on the SmartBin before you deposit. <span class="live" id="live">Connecting…</span></p></div>
+    <div><h1>Scan bin QR</h1><p class="muted">Scan the QR code on the SmartBin, then pour in your used oil. <span class="live" id="live">Connecting…</span></p></div>
     <div class="heading-actions"><a class="btn soft" href="dashboard.php">Cancel</a></div>
   </div>
 
@@ -19,15 +19,14 @@ require __DIR__ . '/../includes/portal_top.php';
       </div>
       <p><button type="button" class="btn" id="camBtn">Start camera</button> <span class="muted" id="camNote"></span></p>
       <form id="depositForm" class="form-line" novalidate>
-        <label>SMART BIN<select name="bin_id" id="binSelect"></select></label>
-        <label>ESTIMATED LITERS<input name="liters" type="number" step="0.1" min="<?= DEPOSIT_MIN_LITERS ?>" max="<?= (int) DEPOSIT_MAX_LITERS ?>" placeholder="e.g. 2.5"></label>
-        <button type="submit" class="btn soft">Record deposit</button>
+        <label>SMART BIN<select name="bin_code" id="binSelect"></select></label>
+        <button type="submit" class="btn soft">Confirm scan</button>
       </form>
       <p class="error" id="formError" role="alert" hidden></p>
     </section>
     <section class="card">
       <h2>How a deposit works</h2>
-      <ol class="steps"><li><b>Scan the QR</b><small>Each SmartBin has its own code.</small></li><li><b>Pour in your oil</b><small>Enter your estimate of the volume.</small></li><li><b>Get your BioPoints</b><small>An operator checks the volume, then points appear here automatically.</small></li></ol>
+      <ol class="steps"><li><b>Scan the QR</b><small>Each SmartBin has its own code.</small></li><li><b>Pour in your oil</b><small>The SmartBin measures the volume for you.</small></li><li><b>Get your BioPoints</b><small>An operator matches your scan with what the bin detected, then points appear here automatically.</small></li></ol>
     </section>
   </div>
 <?php require __DIR__ . '/../includes/portal_bottom.php'; ?>

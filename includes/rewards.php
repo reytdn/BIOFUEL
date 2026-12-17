@@ -9,7 +9,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/db.php';
 
-/** Prefixes of point_ledger.reference for rows that are not deposits. */
+/** Prefixes of the reference code given to refund and adjustment rows (just a readable code now: the kind is in type_id). */
 const REFUND_PREFIX = 'REF-';   // points returned when the admin cancels a redemption
 const ADJUST_PREFIX = 'ADJ-';   // manual admin adjustment
 
@@ -76,5 +76,16 @@ function next_tier_for(int $earned): ?array
     return null;
 }
 
-/** SQL for "points the donor earned" (positive rows that are not refunds). Use on point_ledger. */
-const EARNED_SQL = "delta > 0 AND reference NOT LIKE 'REF-%'";
+/** SQL for "points the donor earned": positive rows whose type counts as earned (see ledger_entry_type). Use on point_ledger. */
+const EARNED_SQL = "delta > 0 AND type_id IN (SELECT type_id FROM ledger_entry_type WHERE counts_as_earned = 1)";
+
+/** The type_id of a point_ledger row kind: deposit, redemption, refund or adjustment. */
+function ledger_type(string $name): int
+{
+    static $ids = null;
+    $ids ??= db()->query('SELECT type_name, type_id FROM ledger_entry_type')->fetchAll(PDO::FETCH_KEY_PAIR);
+    if (!isset($ids[$name])) {
+        throw new RuntimeException("Unknown ledger entry type: {$name}");
+    }
+    return (int) $ids[$name];
+}

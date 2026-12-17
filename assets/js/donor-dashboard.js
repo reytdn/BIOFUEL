@@ -43,12 +43,12 @@
     text('#sPointsNote', lastCredit ? `+${pts(lastCredit.delta)} pts from ${lastCredit.reference}` : 'No points yet');
     text('#sNext', next ? pts(next.cost - s.points) : '0');
     text('#sNextNote', next ? `${next.name} (${pts(next.cost)} pts)` : 'Every reward is available');
-    text('#sLast', last ? num(last.liters) : '0.0');
+    text('#sLast', last && last.liters !== null ? num(last.liters) : (last ? '—' : '0.0'));
     text('#sLastNote', last ? `${stamp(last.created_at)} • ${last.status}` : 'No deposits yet');
     html('#trend', chart(s[period]));
     html('#recent', s.deposits.slice(0, 4).map((d) => `<li><button type="button" class="row" data-code="${esc(d.code)}" data-key="${esc(d.code)}">
       <span class="icon-box">${D.icon(d.status === 'verified' ? 'check' : d.status === 'pending' ? 'clock' : 'x')}</span>
-      <span class="grow"><b>${esc(d.code)}</b><small>${esc(stamp(d.created_at))} • ${esc(d.status)}</small></span><b>${num(d.liters)} L</b></button></li>`).join('') || '<li class="empty">No deposits yet.</li>');
+      <span class="grow"><b>${esc(d.code)}</b><small>${esc(stamp(d.created_at))} • ${esc(d.status)}</small></span><b>${d.liters === null ? '—' : `${num(d.liters)} L`}</b></button></li>`).join('') || '<li class="empty">No deposits yet.</li>');
     html('#notes', s.notifications.slice(0, 3).map((n) => `<li><button type="button" class="row ${n.read ? '' : 'unread'}" data-note="${n.id}" data-key="n${n.id}">
       <span class="icon-box">${D.icon(D.kindIcon[n.kind])}</span><span class="grow"><b class="title">${esc(n.title)}</b><small>${esc(n.body)}</small></span>${n.read ? '' : '<span class="pill mint">new</span>'}</button></li>`).join('') || '<li class="empty">Nothing yet.</li>');
   }

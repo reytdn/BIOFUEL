@@ -17,7 +17,7 @@
       .filter((d) => (filter === 'all' || d.status === filter) && (!month || d.created_at.startsWith(month)))
       .sort((a, b) => ((a[sort.key] ?? -1) > (b[sort.key] ?? -1) ? 1 : (a[sort.key] ?? -1) < (b[sort.key] ?? -1) ? -1 : 0) * sort.dir);
     html('#tbody', rows.map((d) => `<tr data-code="${esc(d.code)}"><td><button type="button" data-key="${esc(d.code)}">${esc(d.code)}</button></td>
-      <td>${esc(stamp(d.created_at))}</td><td>${esc(d.bin_id)} • ${esc(d.location)}</td><td>${num(d.liters)} L</td>
+      <td>${esc(stamp(d.created_at))}</td><td>${esc(d.bin_code)} • ${esc(d.location)}</td><td>${d.liters === null ? '—' : `${num(d.liters)} L`}</td>
       <td>${d.points === null ? '—' : `+${pts(d.points)}`}</td><td>${D.statusPill(d.status)}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">No deposits match.</td></tr>');
 
     const max = Math.max(...s.monthly.map((m) => m.liters), 1);
@@ -46,7 +46,7 @@
   $('#csvBtn').addEventListener('click', () => {
     if (!state) return;
     const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const lines = [['Deposit', 'Date', 'Smart bin', 'Volume (L)', 'Points', 'Status'], ...state.deposits.map((d) => [d.code, d.created_at, `${d.bin_id} ${d.location}`, d.liters, d.points, d.status])];
+    const lines = [['Deposit', 'Date', 'Smart bin', 'Volume (L)', 'Points', 'Status'], ...state.deposits.map((d) => [d.code, d.created_at, `${d.bin_code} ${d.location}`, d.liters ?? '', d.points ?? '', d.status])];
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob(['﻿' + lines.map((l) => l.map(q).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
     a.download = 'donation-history.csv';

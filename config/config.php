@@ -51,8 +51,15 @@ const BIN_NEAR_CAPACITY_PCT = 80;
 
 /* ---------- Donor rewards ---------- */
 const POINTS_PER_LITER   = 10;
+
+// Volumes come from the bin's sensor. These limits only apply to a simulated deposit (scripts/simulate_deposit.php).
 const DEPOSIT_MIN_LITERS = 0.1;
 const DEPOSIT_MAX_LITERS = 100.0;
+
+// When an operator reviews a donor's scan, the detected deposits shown for matching run from
+// this many minutes before the scan to this many minutes after it.
+const DEPOSIT_MATCH_BEFORE_MIN = 30;
+const DEPOSIT_MATCH_AFTER_MIN  = 180;
 
 /* ---------- Live updates ---------- */
 const LIVE_REFRESH_MS = 3000;        // how often open pages ask the server for new data (AJAX)
@@ -62,3 +69,25 @@ const LIVE_REFRESH_MS = 3000;        // how often open pages ask the server for 
 const ESP32_SENSOR_IP = '';          // e.g. '192.168.100.30'. Empty = off.
 const ESP32_BIN_ID    = 'BIN-001';
 const ESP32_MIN_SECONDS = 3;         // don't poll the board more often than this
+
+/* ---------- Operator portal ---------- */
+// Operators can move a batch from "QC and blending" to "Released" only when this is true. Keep it false once the
+// Admin release step exists (the Batch Records page says the Admin gives final approval).
+// Litres of used cooking oil to kilograms (matches the generated weight columns in the database).
+const LITERS_TO_KG = 0.915;
+
+const OPERATOR_CAN_RELEASE = false;
+
+// Outbound delivery orders may only go to the approved pilot recipients, and inbound ones to the hub: both are rows of
+// the `recipient` table (add or switch off a recipient there, no code change needed).
+
+// Bin weight limit shown as "of 50 kg" is the bin capacity in litres x 0.915 (see bin_capacity in the database).
+// Screening limits for feedstock and B100 tests (Testing Records).
+const FFA_DIRECT_MAX_PCT   = 2.0;    // up to this goes straight to base processing
+const FFA_ACID_MAX_PCT     = 5.0;    // above this is quarantined
+const WATER_MAX_PCT        = 0.05;
+const ACID_VALUE_MAX       = 4.0;
+const VISCOSITY_MIN        = 1.9;
+const VISCOSITY_MAX        = 6.0;
+const FLASH_POINT_MIN_C    = 101.0;
+const BLEND_TOLERANCE_PCT  = 2.0;

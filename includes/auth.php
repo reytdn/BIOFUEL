@@ -63,15 +63,15 @@ function verify_csrf(string $token): bool
 /**
  * The signed-in user (any role), or null. Checks the database on every request so a
  * deactivated account is signed out immediately, and applies the idle timeout.
- * Keys: id, email, level, first_name, middle_name, last_name, suffix, affiliation,
+ * Keys: id (credential_id), code (account code), email, level, first_name, middle_name, last_name, suffix, affiliation,
  *       display_name ("Maria Reyes"), full_name, initials ("MR")
  */
 function current_user(): ?array
 {
     start_session();
 
-    $id = $_SESSION['account_id'] ?? null;
-    if (!is_string($id) || $id === '') {
+    $id = $_SESSION['uid'] ?? null;      // credential_id of the signed-in account
+    if (!is_int($id) || $id < 1) {
         return null;
     }
 
@@ -81,10 +81,17 @@ function current_user(): ?array
         return null;
     }
 
-    $stmt = db()->prepare('SELECT account_id, email, access_level FROM user_credentials WHERE account_id = ? AND is_active = 1');
+    $stmt = db()->prepare('SELECT credential_id, email, access_level, must_change_password, session_version FROM user_credentials WHERE credential_id = ? AND is_active = 1');
     $stmt->execute([$id]);
     $cred = $stmt->fetch();
-    $profile = $cred ? load_profile($cred['access_level'], $cred['account_id']) : null;
+
+    // A password reset/change raises session_version, which signs the account out everywhere else.
+    if ($cred && (int) $cred['session_version'] !== (int) ($_SESSION['sv'] ?? 0)) {
+        destroy_session();
+        return null;
+    }
+
+    $profile = $cred ? load_profile($cred['access_level'], (int) $cred['credential_id']) : null;
 
     if (!$cred || !$profile) {
         destroy_session();
@@ -98,7 +105,8 @@ function current_user(): ?array
     }
 
     return [
-        'id'           => $cred['account_id'],
+        'id'           => (int) $cred['credential_id'],   // surrogate key: use it for database work
+        'code'         => $profile['account_code'],       // readable ID such as ADM-MR26001: show this one
         'email'        => $cred['email'],
         'level'        => $cred['access_level'],
         'first_name'   => $profile['first_name'],
@@ -109,6 +117,7 @@ function current_user(): ?array
         'display_name' => $profile['first_name'] . ' ' . $profile['last_name'],
         'full_name'    => make_full_name($profile['first_name'], $profile['middle_name'], $profile['last_name'], $profile['suffix']),
         'initials'     => make_initials($profile['first_name'], $profile['last_name']),
+        'must_change'  => (int) $cred['must_change_password'] === 1,   // an admin reset the password: change it first
     ];
 }
 
@@ -119,6 +128,10 @@ function require_user_page(string $base = '', string $loginRole = ''): array
     $user = current_user();
     if ($user === null) {
         header('Location: ' . $base . 'login.php' . ($loginRole !== '' ? '?role=' . $loginRole : ''));
+        exit;
+    }
+    if ($user['must_change']) {
+        header('Location: ' . $base . 'change-password.php');   // temporary password: choose a new one before anything else
         exit;
     }
     return $user;
@@ -145,7 +158,29 @@ function require_admin_api(): array
     if ($user['level'] !== 'admin') {
         json_error('Admin access only.', 403);
     }
+    refuse_until_password_changed($user);
     return $user;
+}
+
+/** Endpoints shared by several roles, e.g. admins and operators both creating pickup requests. */
+function require_roles_api(array $levels): array
+{
+    $user = current_user();
+    if ($user === null) {
+        json_error('Not signed in.', 401);
+    }
+    if (!in_array($user['level'], $levels, true)) {
+        json_error('Your role cannot do this.', 403);
+    }
+    refuse_until_password_changed($user);
+    return $user;
+}
+
+function refuse_until_password_changed(array $user): void
+{
+    if ($user['must_change']) {
+        json_error('Change your temporary password first.', 403, ['code' => 'password_change_required']);
+    }
 }
 
 /** Donor / operator pages (they live in /donor and /operator). */
@@ -169,6 +204,7 @@ function require_role_api(string $level): array
     if ($user['level'] !== $level) {
         json_error(ucfirst($level) . ' access only.', 403);
     }
+    refuse_until_password_changed($user);
     return $user;
 }
 
@@ -210,7 +246,7 @@ function attempt_login(string $email, string $password, string $roleKey, int $af
 
     $pdo  = db();
     $stmt = $pdo->prepare(
-        'SELECT account_id, password_hash, access_level, is_active,
+        'SELECT credential_id, password_hash, access_level, is_active, session_version,
                 (locked_until IS NOT NULL AND locked_until > NOW()) AS is_locked
            FROM user_credentials WHERE email = ? LIMIT 1'
     );
@@ -232,13 +268,7 @@ function attempt_login(string $email, string $password, string $roleKey, int $af
     $ok = password_verify($password, $row['password_hash']) && (int) $row['is_active'] === 1;
 
     if (!$ok) {
-        // locked_until is assigned first so it sees the attempt count from before this failure.
-        $pdo->prepare(
-            'UPDATE user_credentials
-                SET locked_until    = IF(failed_attempts + 1 >= ?, NOW() + INTERVAL ? MINUTE, locked_until),
-                    failed_attempts = failed_attempts + 1
-              WHERE account_id = ?'
-        )->execute([LOGIN_MAX_ATTEMPTS, LOGIN_LOCK_MINUTES, $row['account_id']]);
+        record_failed_login((int) $row['credential_id']);
         return $generic;
     }
 
@@ -249,28 +279,41 @@ function attempt_login(string $email, string $password, string $roleKey, int $af
     }
 
     if ($roleKey !== 'operator') {
-        $profile = load_profile($roleKey, $row['account_id']);
+        $profile = load_profile($roleKey, (int) $row['credential_id']);
         if (!$profile || (int) $profile['affiliation_id'] !== $affiliationId) {
             return 'The affiliation you selected does not match this account.';
         }
     }
 
-    $pdo->prepare('UPDATE user_credentials SET failed_attempts = 0, locked_until = NULL, last_login_at = NOW() WHERE account_id = ?')
-        ->execute([$row['account_id']]);
+    $pdo->prepare('UPDATE user_credentials SET failed_attempts = 0, locked_until = NULL, last_login_at = NOW() WHERE credential_id = ?')
+        ->execute([$row['credential_id']]);
 
     if (password_needs_rehash($row['password_hash'], PASSWORD_DEFAULT)) {
-        $pdo->prepare('UPDATE user_credentials SET password_hash = ? WHERE account_id = ?')
-            ->execute([password_hash($password, PASSWORD_DEFAULT), $row['account_id']]);
+        $pdo->prepare('UPDATE user_credentials SET password_hash = ? WHERE credential_id = ?')
+            ->execute([password_hash($password, PASSWORD_DEFAULT), $row['credential_id']]);
     }
 
     start_session();
     session_regenerate_id(true);       // new session id after login (prevents session fixation)
-    $_SESSION['account_id'] = $row['account_id'];
+    $_SESSION['uid']        = (int) $row['credential_id'];
     $_SESSION['level']      = $row['access_level'];
     $_SESSION['last_seen']  = time();
+    $_SESSION['sv']         = (int) $row['session_version'];
     $_SESSION['csrf']       = bin2hex(random_bytes(32));
 
     return null;
+}
+
+/** Counts a wrong password (login or "current password" on the change-password page) and locks after too many. */
+function record_failed_login(int $credentialId): void
+{
+    // locked_until is assigned first so it sees the attempt count from before this failure.
+    db()->prepare(
+        'UPDATE user_credentials
+            SET locked_until    = IF(failed_attempts + 1 >= ?, NOW() + INTERVAL ? MINUTE, locked_until),
+                failed_attempts = failed_attempts + 1
+          WHERE credential_id = ?'
+    )->execute([LOGIN_MAX_ATTEMPTS, LOGIN_LOCK_MINUTES, $credentialId]);
 }
 
 /* ---------- Small view helper ---------- */

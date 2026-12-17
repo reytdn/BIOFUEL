@@ -26,7 +26,7 @@ $roleName = ucfirst($user['level']);
     <h1>Hi, <?= h($user['first_name']) ?></h1>
     <p class="holding-sub">You are signed in as <?= h($user['affiliation']) ?> (<?= h($roleName) ?>).</p>
     <p class="holding-text">Your <?= h(strtolower($roleName)) ?> workspace is not available yet. It will appear here once it is built.</p>
-    <p class="holding-id"><?= h($user['id']) ?> &middot; <?= h($user['email']) ?></p>
+    <p class="holding-id"><?= h($user['code']) ?> &middot; <?= h($user['email']) ?></p>
     <form method="post" action="logout.php">
       <input type="hidden" name="csrf" value="<?= h(csrf_token()) ?>">
       <button type="submit" class="btn-primary">Log out</button>

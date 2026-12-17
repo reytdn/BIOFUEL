@@ -10,9 +10,14 @@ $name    = $isDonor ? $user['affiliation'] : $user['display_name'];
 $tabs    = $isDonor
     ? ['dashboard' => ['Dashboard', 'dashboard.php'], 'donations' => ['My Donations', 'donations.php'],
        'rewards' => ['Rewards', 'rewards.php'], 'notifications' => ['Notifications', 'notifications.php']]
-    : ['dashboard' => ['Dashboard', 'dashboard.php'], 'bins' => ['Bin Monitoring', 'dashboard.php#bins'],
-       'batches' => ['Batch Records', 'dashboard.php#batches'], 'testing' => ['Testing Records', null],
-       'logistics' => ['Logistics', 'dashboard.php#deliveries']];
+    : ['dashboard' => ['Dashboard', 'dashboard.php'], 'bins' => ['Bin Monitoring', 'bin-monitoring.php'],
+       'batches' => ['Batch Records', 'batch-records.php'], 'testing' => ['Testing Records', 'testing-records.php'],
+       'logistics' => ['Logistics', 'logistics.php']];
+$opUnread = 0;
+if (!$isDonor) {
+    require_once __DIR__ . '/operator_portal.php';
+    $opUnread = unread_count((int) $user['id']);
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -26,6 +31,7 @@ $tabs    = $isDonor
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../assets/css/portal.css">
+  <?php if (!$isDonor): ?><link rel="stylesheet" href="../assets/css/operator.css"><?php endif; ?>
 </head>
 <body data-role="<?= h($user['level']) ?>">
 <?php require __DIR__ . '/portal_icons.php'; ?>
@@ -64,6 +70,10 @@ $tabs    = $isDonor
           <a role="menuitem" href="notifications.php"><svg class="ic"><use href="#i-bell"/></svg>Notifications<span class="pill" data-unread-pill hidden></span></a>
           <a role="menuitem" href="rewards.php"><svg class="ic"><use href="#i-gift"/></svg>My rewards<span class="pill" data-points-pill hidden></span></a>
           <a role="menuitem" href="rewards.php#how-it-works"><svg class="ic"><use href="#i-help"/></svg>Help and how it works</a>
+        <?php else: ?>
+          <a role="menuitem" href="activity-log.php"><svg class="ic"><use href="#i-clipboard"/></svg>My activity log</a>
+          <a role="menuitem" href="notifications.php"><svg class="ic"><use href="#i-bell"/></svg>Notifications<?php if ($opUnread): ?><span class="pill"><?= (int) $opUnread ?> new</span><?php endif; ?></a>
+          <a role="menuitem" href="help.php"><svg class="ic"><use href="#i-help"/></svg>Help and guides</a>
         <?php endif; ?>
         <button type="button" role="menuitem" class="is-danger" id="logoutBtn"><svg class="ic"><use href="#i-logout"/></svg>Log out</button>
       </div>

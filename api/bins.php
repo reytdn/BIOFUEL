@@ -15,10 +15,10 @@ run_api(function () {
     sync_sensor();
 
     $rows = db()->query(
-        'SELECT b.bin_id, b.bin_status, b.bin_capacity, b.bin_current_volume, l.location_name
+        'SELECT b.bin_code, b.bin_status, b.bin_capacity, b.bin_current_volume, l.location_name
            FROM bin b
            JOIN location l ON l.location_id = b.location_id
-          ORDER BY b.bin_id'
+          ORDER BY b.bin_code'
     )->fetchAll();
 
     json_out(['bins' => array_map(function ($r) {
@@ -28,7 +28,7 @@ run_api(function () {
         $health   = bin_health($r['bin_status'], $fill);
 
         return [
-            'id'           => $r['bin_id'],
+            'id'           => $r['bin_code'],
             'status'       => $r['bin_status'],
             'location'     => $r['location_name'],
             'capacity_l'   => $capacity,

@@ -22,15 +22,15 @@ run_api(function () {
     }
 
     $pdo  = db();
-    $stmt = $pdo->prepare('SELECT account_id FROM user_credentials WHERE email = ? AND is_active = 1');
+    $stmt = $pdo->prepare('SELECT credential_id FROM user_credentials WHERE email = ? AND is_active = 1');
     $stmt->execute([$email]);
     $accountId = $stmt->fetchColumn();
 
     if ($accountId) {
-        $stmt = $pdo->prepare("SELECT 1 FROM password_reset_requests WHERE account_id = ? AND status = 'pending'");
+        $stmt = $pdo->prepare("SELECT 1 FROM password_reset_requests WHERE credential_id = ? AND status = 'pending'");
         $stmt->execute([$accountId]);
         if (!$stmt->fetchColumn()) {
-            $pdo->prepare('INSERT INTO password_reset_requests (account_id) VALUES (?)')->execute([$accountId]);
+            $pdo->prepare('INSERT INTO password_reset_requests (credential_id) VALUES (?)')->execute([$accountId]);
         }
     }
 

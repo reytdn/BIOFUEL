@@ -202,3 +202,12 @@ dt { font-size: 12px; font-weight: 700; letter-spacing: .08em; color: var(--mute
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
 @media (max-width: 1023px) { .tabs-nav { order: 3; width: 100%; } }
+
+/* ---------- Operator: match a donor's scan with a detected deposit ---------- */
+.cands { display: grid; gap: 8px; margin: 12px 0; }
+.cand { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 16px; background: #fff; cursor: pointer; }
+.cand:has(input:checked) { border-color: var(--green); background: var(--mint-bg); }
+.cand.taken { opacity: .6; cursor: not-allowed; }
+.cand input { accent-color: var(--green); width: 18px; height: 18px; flex: none; }
+.cand b { display: block; }
+.cand small { display: block; color: var(--muted); font-size: 12px; }

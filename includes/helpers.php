@@ -63,11 +63,12 @@ function run_api(callable $handler): void
     }
 }
 
-function require_bin_id(): string
+/** The bin code from ?bin_code=BIN-001 (the readable key; the numeric bin_id is only used inside the database). */
+function require_bin_code(): string
 {
-    $id = $_GET['bin_id'] ?? '';
+    $id = $_GET['bin_code'] ?? '';
     if (!is_string($id) || !preg_match('/^[A-Za-z0-9-]{1,10}$/', $id)) {
-        json_error('A valid bin_id is required.', 422);
+        json_error('A valid bin_code is required.', 422);
     }
     return strtoupper($id);
 }

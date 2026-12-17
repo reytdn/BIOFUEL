@@ -69,7 +69,21 @@ function affiliation_id_by_name(string $level, string $name): int
     return 0;
 }
 
-function add_account(string $level, string $email, string $affiliation, array $nameParts, string $password): string
+/** Looks up --by=ADM-MR26001 (the readable code) and returns that admin's credential_id. */
+function by_option(array $opt): ?int
+{
+    if (($opt['by'] ?? '') === '') {
+        return null;
+    }
+    $id = credential_id_by_code($opt['by']);
+    if ($id === null) {
+        fail("No account with code {$opt['by']} (use the readable code, e.g. ADM-MR26001).");
+    }
+    return $id;
+}
+
+/** Returns ['id' => credential_id, 'code' => account code]. */
+function add_account(string $level, string $email, string $affiliation, array $nameParts, string $password): array
 {
     [$person, $err] = validate_person([
         'first_name'     => $nameParts['first'],
@@ -102,10 +116,10 @@ try {
             $password = $opt['password'] ?? ask_password();
             check_password($password);
 
-            $id = add_account($level, $email, $affiliation, [
+            $account = add_account($level, $email, $affiliation, [
                 'first' => $opt['first'], 'middle' => $opt['middle'] ?? '', 'last' => $opt['last'], 'suffix' => $opt['suffix'] ?? '',
             ], $password);
-            echo "Created {$level} account {$id} ({$email})\n";
+            echo "Created {$level} account {$account['code']} ({$email})\n";
             break;
 
         case 'demo':
@@ -117,22 +131,30 @@ try {
                 ['donor',    'donor@bioloop.test',    'Restaurant A',   'Juan',   'Cruz'],
             ];
             foreach ($demo as [$level, $email, $aff, $first, $last]) {
-                $stmt = $pdo->prepare('SELECT account_id FROM user_credentials WHERE email = ?');
+                $stmt = $pdo->prepare('SELECT credential_id FROM user_credentials WHERE email = ?');
                 $stmt->execute([$email]);
-                if ($existing = $stmt->fetchColumn()) {
-                    echo "Skipped {$email} (already exists as {$existing})\n";
+                if ($stmt->fetchColumn()) {
+                    echo "Skipped {$email} (already exists)\n";
                     continue;
                 }
-                $id = add_account($level, $email, $aff, ['first' => $first, 'last' => $last], $password);
-                echo "Created {$id}  {$email}\n";
+                $account = add_account($level, $email, $aff, ['first' => $first, 'last' => $last], $password);
+                echo "Created {$account['code']}  {$email}\n";
             }
             break;
 
         case 'list':
-            $rows = $pdo->query('SELECT account_id, access_level, email, is_active, last_login_at FROM user_credentials ORDER BY account_id')->fetchAll();
+            $parts = [];
+            foreach (ROLE_TABLE as [$table, $idCol]) {
+                $parts[] = "SELECT {$idCol} AS id, account_code FROM {$table}";
+            }
+            $rows = $pdo->query(
+                'SELECT p.account_code, c.access_level, c.email, c.is_active, c.last_login_at
+                   FROM user_credentials c JOIN (' . implode(' UNION ALL ', $parts) . ') p ON p.id = c.credential_id
+                  ORDER BY p.account_code'
+            )->fetchAll();
             if (!$rows) { echo "No accounts yet.\n"; }
             foreach ($rows as $r) {
-                printf("%-12s %-9s %-32s %s  last login: %s\n", $r['account_id'], $r['access_level'], $r['email'],
+                printf("%-12s %-9s %-32s %s  last login: %s\n", $r['account_code'], $r['access_level'], $r['email'],
                     $r['is_active'] ? 'active  ' : 'INACTIVE', $r['last_login_at'] ?? 'never');
             }
             break;
@@ -143,16 +165,16 @@ try {
             $password = $opt['password'] ?? ask_password();
             check_password($password);
 
-            $stmt = $pdo->prepare('SELECT account_id FROM user_credentials WHERE email = ?');
+            $stmt = $pdo->prepare('SELECT credential_id FROM user_credentials WHERE email = ?');
             $stmt->execute([$email]);
-            $accountId = $stmt->fetchColumn();
-            if (!$accountId) { fail("No account with email {$email}."); }
+            $credentialId = $stmt->fetchColumn();
+            if (!$credentialId) { fail("No account with email {$email}."); }
 
-            $pdo->prepare('UPDATE user_credentials SET password_hash = ?, failed_attempts = 0, locked_until = NULL WHERE account_id = ?')
-                ->execute([password_hash($password, PASSWORD_DEFAULT), $accountId]);
-            $pdo->prepare("UPDATE password_reset_requests SET status = 'done', completed_at = NOW() WHERE account_id = ? AND status = 'pending'")
-                ->execute([$accountId]);
-            echo "Password updated for {$email} ({$accountId})\n";
+            $pdo->prepare('UPDATE user_credentials SET password_hash = ?, failed_attempts = 0, locked_until = NULL, password_changed_at = NOW(), session_version = session_version + 1 WHERE credential_id = ?')
+                ->execute([password_hash($password, PASSWORD_DEFAULT), $credentialId]);
+            $pdo->prepare("UPDATE password_reset_requests SET status = 'done', completed_at = NOW() WHERE credential_id = ? AND status = 'pending'")
+                ->execute([$credentialId]);
+            echo "Password updated for {$email}\n";
             break;
 
         case 'requests':
@@ -167,14 +189,14 @@ try {
         case 'approve':
             $requestId = (int) ($pos[0] ?? 0);
             if ($requestId < 1) { fail('Usage: approve <request_id> [--by=ADM-XX26001]'); }
-            $id = approve_access_request($requestId, $opt['by'] ?? null);
-            echo "Request #{$requestId} approved. New account: {$id}\n";
+            $code = approve_access_request($requestId, by_option($opt));
+            echo "Request #{$requestId} approved. New account: {$code}\n";
             break;
 
         case 'reject':
             $requestId = (int) ($pos[0] ?? 0);
             if ($requestId < 1) { fail('Usage: reject <request_id> [--by=ADM-XX26001]'); }
-            echo reject_access_request($requestId, $opt['by'] ?? null)
+            echo reject_access_request($requestId, by_option($opt))
                 ? "Request #{$requestId} rejected.\n"
                 : "No pending request with id {$requestId}.\n";
             break;

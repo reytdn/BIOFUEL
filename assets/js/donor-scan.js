@@ -1,4 +1,4 @@
-/* Scan bin QR and record a deposit */
+/* Scan bin QR and record the scan (the bin's sensor measures the volume; an operator matches the two) */
 (() => {
   'use strict';
   const { $, esc, num, html, api, openModal, summary } = window.BL;
@@ -36,7 +36,7 @@
       if (!hit) return;
       stop();
       const option = [...select.options].find((o) => o.value === hit && !o.disabled);
-      if (option) { select.value = hit; $('#camNote').textContent = `${hit} selected. Enter the liters.`; form.liters.focus(); }
+      if (option) { select.value = hit; $('#camNote').textContent = `${hit} selected. Confirm your scan below.`; }
       else $('#camNote').textContent = `${hit} is not available.`;
     }, 500);
   }
@@ -48,11 +48,11 @@
     const error = $('#formError'); const button = form.querySelector('button');
     error.hidden = true; button.disabled = true;
     try {
-      if (!form.liters.value) throw new Error('Enter the estimated liters.');
-      const r = await api('donor/deposit.php', { bin_id: select.value, liters: Number(form.liters.value) });
-      stop(); form.liters.value = '';
-      openModal(`<h2 id="modalTitle" class="center">Deposit recorded</h2>${summary([['Deposit', r.code], ['Smart bin', r.bin_id], ['Your estimate', `${num(r.liters)} L`], ['Status', 'Pending verification']])}
-        <p class="muted center">BioPoints appear automatically once an operator verifies it.</p><div class="actions"><a class="btn soft" href="donations.php">View donations</a><a class="btn" href="dashboard.php">Done</a></div>`);
+      if (!select.value) throw new Error('Choose a SmartBin.');
+      const r = await api('donor/deposit.php', { bin_code: select.value });
+      stop();
+      openModal(`<h2 id="modalTitle" class="center">Scan recorded</h2>${summary([['Deposit', r.code], ['Smart bin', r.bin_code], ['Status', 'Waiting for verification']])}
+        <p class="muted center">Pour in your oil now. BioPoints appear automatically once an operator matches your scan with what the bin detected.</p><div class="actions"><a class="btn soft" href="donations.php">View donations</a><a class="btn" href="dashboard.php">Done</a></div>`);
       refresh();
     } catch (err) { error.textContent = err.message; error.hidden = false; }
     finally { button.disabled = false; }
