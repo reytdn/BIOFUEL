@@ -7,7 +7,7 @@ $modules = [
     ['Bin Monitoring',                    'Live weight, fill level and lid status from every SmartBin.', 'i-trash',      'bin-monitoring.php'],
     ['Donor Reward System',               'Recognize and reward donors for every verified deposit.',     'i-trophy',     'donor-rewards.php'],
     ['Analytics',                         'Collection trends and performance across sites and time.',    'i-chart',      null],
-    ['Logistics Operations',              'Inbound and outbound pickups, routes and deliveries.',        'i-truck',      null],
+    ['Logistics Operations',              'Inbound and outbound pickups, routes and deliveries.',        'i-truck',      'logistics.php'],
     ['Testing Records',                   'Lab results and FFA checks for each feedstock batch.',        'i-flask',      null],
     ['Reports Generation',                'Export traceability and accountability reports.',             'i-file-chart', null],
 ];

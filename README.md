@@ -7,7 +7,7 @@ adviser. Plain PHP with JSON endpoints and `fetch`; no framework, no build step.
 1. Copy the project folder into `htdocs` (XAMPP) or `www` (Laragon) as `bioloop`. Start Apache and MySQL.
    Requires PHP 8.0+ (`pdo_mysql`, `mbstring`) and MySQL 5.7+ / MariaDB 10.2+.
 2. phpMyAdmin > Import, **on a fresh database, in this order** (all in `database/`):
-   `schema.sql`, `auth.sql`, `portal.sql`, `donor_rewards_admin.sql`, `seed_admin.sql`, `seed.sql`, `seed_portal.sql`, `seed_operator.sql`.
+   `schema.sql`, `auth.sql`, `portal.sql`, `donor_rewards_admin.sql`, `seed_admin.sql`, `seed.sql`, `seed_portal.sql`, `seed_operator.sql`, `seed_adviser.sql`.
    - **Upgrading from the earlier layout?** The keys changed (see Keys below), so drop the old `bioloop` database and
      import everything again. Existing data is not migrated; the seed files recreate the sample data.
    - The schema files are safe to re-run. The `seed*.sql` files are for the first install only.
@@ -20,6 +20,7 @@ adviser. Plain PHP with JSON endpoints and `fetch`; no framework, no build step.
 | Operator | operator@bioloop.test | (none) | Operator-Loop-2026 |
 | Operator | operator2@bioloop.test | (none) | Operator-Loop-2026 |
 | Operator | operator3@bioloop.test | (none) | Operator-Loop-2026 |
+| Adviser | adviser@bioloop.test | Lab Adviser | Adviser-Loop-2026 |
 | Donor | donor@bioloop.test | Restaurant A | Donor-Loop-2026 |
 | Donor | donor2@bioloop.test | Restaurant B | Donor-Loop-2026 |
 | Donor | donor3@bioloop.test | NU Canteen | Donor-Loop-2026 |
@@ -39,11 +40,11 @@ The donor's points, notifications, history and ranking update within about 3 sec
 scan waiting, with two detections to choose from.
 
 ## Where things are
-- Pages (HTML with a PHP login check on top): `login.php`, `admin/`, `donor/`, `operator/`
+- Pages (HTML with a PHP login check on top): `login.php`, `admin/`, `donor/`, `operator/`, `adviser/`
 - Styles: `assets/css/`. Scripts: `assets/js/` (`portal.js` and `admin-shell.js` hold the shared code)
-- JSON endpoints: `api/`, `api/auth/`, `api/donor/`, `api/operator/`, `api/admin/`
+- JSON endpoints: `api/`, `api/auth/`, `api/donor/`, `api/operator/`, `api/admin/`, `api/adviser/`
 - Logic: `includes/` (`auth.php` login and guards, `accounts.php` IDs and requests, `donor.php`, `operator.php`,
-  `rewards.php`, `rewards_admin.php`, `bins.php`). Settings: `config/config.php`. SQL: `database/`
+  `rewards.php`, `rewards_admin.php`, `bins.php`, `adviser.php`). Settings: `config/config.php`. SQL: `database/`
 - `config/`, `includes/`, `database/` and `scripts/` have an `.htaccess` that blocks direct web access
 
 ## Notes
@@ -120,6 +121,16 @@ test limits) are at the bottom of `config/config.php` (recipients are rows of th
 - With `OPERATOR_CAN_RELEASE = false` an operator cannot move a batch from QC and blending to Released (the Admin does that; the admin screen is not built yet).
 - **Upgrading?** These pages add columns and tables, so drop the `bioloop` database and import everything again.
 
+## Adviser: Dashboard (`adviser/dashboard.php`)
+Read-only home for advisers (`login.php?role=adviser`): totals, batch review overview, recently failed tests, recent
+activity and the test passing rate (grouped *By Category* or *By Blend*, over 7, 30, 90 or 365 days). It uses the admin
+top bar styling with a pill navigation (`includes/adviser_shell.php`, behaviour from `assets/js/admin-shell.js`).
+Endpoint: `api/adviser/dashboard.php?group=category|blend&days=30` (advisers only, polled like the other portals).
+**It still shows empty states: the testing tables (`test_result`, `feedstock_test`, `b100_test`, `blend_test`) now exist but `adviser_dashboard()` is not wired to them yet.** All the data comes from one function,
+`adviser_dashboard()` in `includes/adviser.php`: fill in the `TODO(testing tables)` spots and keep the row shapes
+documented above that function, and the page draws the rest. Testing Records, Batch History, Reports, the filter,
+*Review* and the notification bell are not built yet and show "Coming soon".
+
 ## Admin: Logistics Operations (`admin/logistics.php`)
 Opened from **Logistics Operations** in the admin menu. It uses the same `delivery_order` rows as the operator **Logistics** page,
 so an order created or moved along by either role shows up for both within a few seconds (and in the operators' Notifications).
@@ -129,7 +140,7 @@ Endpoints: `api/admin/logistics.php` (state, polled), `api/admin/logistics_actio
 and the shared functions in `includes/operator.php`.
 
 ## Not built yet
-- Adviser pages and the other admin modules (Testing Records, Analytics, Reports, Accounts and Finances)
+- Adviser pages other than the dashboard (Testing Records, Batch History, Reports) and the other admin modules (Testing Records, Analytics, Reports, Accounts and Finances)
 - Operator Testing Records tab
 - Pickup request screens for admins and operators (the endpoint is ready but switched off, `PICKUP_WRITES_ENABLED`)
 - SMS alerts: the preference is saved but nothing is sent

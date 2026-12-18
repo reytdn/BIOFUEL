@@ -30,11 +30,10 @@ const PASSWORD_MIN_LENGTH  = 10;
 const PASSWORD_MAX_LENGTH  = 72;     // bcrypt ignores everything after 72 bytes
 
 // Where each role lands after logging in (path relative to the app root).
-// Adviser has no pages yet.
 const ROLE_HOME = [
     'admin'    => 'admin/dashboard.php',
     'operator' => 'operator/dashboard.php',
-    'adviser'  => 'coming-soon.php',
+    'adviser'  => 'adviser/dashboard.php',
     'donor'    => 'donor/dashboard.php',
 ];
 
