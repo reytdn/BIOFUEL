@@ -7,7 +7,8 @@ adviser. Plain PHP with JSON endpoints and `fetch`; no framework, no build step.
 1. Copy the project folder into `htdocs` (XAMPP) or `www` (Laragon) as `bioloop`. Start Apache and MySQL.
    Requires PHP 8.0+ (`pdo_mysql`, `mbstring`) and MySQL 5.7+ / MariaDB 10.2+.
 2. phpMyAdmin > Import, **on a fresh database, in this order** (all in `database/`):
-   `schema.sql`, `auth.sql`, `portal.sql`, `donor_rewards_admin.sql`, `seed_admin.sql`, `seed.sql`, `seed_portal.sql`.
+   `schema.sql`, `auth.sql`, `portal.sql`, `donor_rewards_admin.sql`, `seed_admin.sql`, `seed.sql`, `seed_portal.sql`,
+   `seed_adviser.sql`.
    - **Upgrading from the earlier layout?** The keys changed (see Keys below), so drop the old `bioloop` database and
      import everything again. Existing data is not migrated; the seed files recreate the sample data.
    - The schema files are safe to re-run. The `seed*.sql` files are for the first install only.
@@ -18,6 +19,7 @@ adviser. Plain PHP with JSON endpoints and `fetch`; no framework, no build step.
 |---|---|---|---|
 | Admin | maria.reyes@bioloop.test | Data Team | mPnC-wy8X-HMN4-Gci8 |
 | Operator | operator@bioloop.test | (none) | Operator-Loop-2026 |
+| Adviser | adviser@bioloop.test | Lab Adviser | Adviser-Loop-2026 |
 | Donor | donor@bioloop.test | Restaurant A | Donor-Loop-2026 |
 | Donor | donor2@bioloop.test | Restaurant B | Donor-Loop-2026 |
 | Donor | donor3@bioloop.test | NU Canteen | Donor-Loop-2026 |
@@ -37,11 +39,11 @@ The donor's points, notifications, history and ranking update within about 3 sec
 scan waiting, with two detections to choose from.
 
 ## Where things are
-- Pages (HTML with a PHP login check on top): `login.php`, `admin/`, `donor/`, `operator/`
+- Pages (HTML with a PHP login check on top): `login.php`, `admin/`, `donor/`, `operator/`, `adviser/`
 - Styles: `assets/css/`. Scripts: `assets/js/` (`portal.js` and `admin-shell.js` hold the shared code)
-- JSON endpoints: `api/`, `api/auth/`, `api/donor/`, `api/operator/`, `api/admin/`
+- JSON endpoints: `api/`, `api/auth/`, `api/donor/`, `api/operator/`, `api/admin/`, `api/adviser/`
 - Logic: `includes/` (`auth.php` login and guards, `accounts.php` IDs and requests, `donor.php`, `operator.php`,
-  `rewards.php`, `rewards_admin.php`, `bins.php`). Settings: `config/config.php`. SQL: `database/`
+  `rewards.php`, `rewards_admin.php`, `bins.php`, `adviser.php`). Settings: `config/config.php`. SQL: `database/`
 - `config/`, `includes/`, `database/` and `scripts/` have an `.htaccess` that blocks direct web access
 
 ## Notes
@@ -96,6 +98,16 @@ Top donors with tiers, rewards catalog, points rule, redemptions (mark Claimed o
 export. Shares tables with the donor and operator portals, so changes show on both sides without a reload.
 Endpoints: `api/admin/rewards.php`, `reward_action.php`, `rewards_export.php`. Logic: `includes/rewards_admin.php`.
 
+## Adviser: Dashboard (`adviser/dashboard.php`)
+Read-only home for advisers (`login.php?role=adviser`): totals, batch review overview, recently failed tests, recent
+activity and the test passing rate (grouped *By Category* or *By Blend*, over 7, 30, 90 or 365 days). It uses the admin
+top bar styling with a pill navigation (`includes/adviser_shell.php`, behaviour from `assets/js/admin-shell.js`).
+Endpoint: `api/adviser/dashboard.php?group=category|blend&days=30` (advisers only, polled like the other portals).
+**The testing tables do not exist yet, so the screen shows empty states.** All the data comes from one function,
+`adviser_dashboard()` in `includes/adviser.php`: fill in the `TODO(testing tables)` spots and keep the row shapes
+documented above that function, and the page draws the rest. Testing Records, Batch History, Reports, the filter,
+*Review* and the notification bell are not built yet and show "Coming soon".
+
 ## Hardware (maintained separately)
 The level sensor (`sensors/`) and camera upload (`esp32/`, see `esp32/CAMERA_SETUP.md`) are handled by the hardware
 developers and are not needed to run the app. The app uses no hardware by default; the optional live level feed is
@@ -103,7 +115,8 @@ off while `ESP32_SENSOR_IP` in `config/config.php` is empty. When the sensor int
 same thing `scripts/simulate_deposit.php` does: one `deposit` row per detected pour (no donor), plus the bin's level.
 
 ## Not built yet
-- Adviser pages and the other admin modules (Testing Records, Logistics, Analytics, Reports, Accounts and Finances)
+- Adviser pages other than the dashboard (Testing Records, Batch History, Reports) and the other admin modules
+  (Testing Records, Logistics, Analytics, Reports, Accounts and Finances)
 - Operator Testing Records tab
 - Pickup request screens for admins and operators (the endpoint is ready but switched off, `PICKUP_WRITES_ENABLED`)
 - SMS alerts: the preference is saved but nothing is sent

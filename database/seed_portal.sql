@@ -99,8 +99,8 @@ INSERT INTO notification (donor_id, kind, title, body, created_at) VALUES
 (@don1, 'deposits', 'Scan recorded',           CONCAT('DEP-', @yy, '-000008 at BIN-001 is waiting for verification.'), NOW() - INTERVAL 20 MINUTE);
 
 INSERT INTO batch (batch_code, liters, stage, ffa_pct, created_by, created_at, updated_at) VALUES
-(CONCAT('UCO-', @yy, '-0001'), 60.00, 5, 1.90, @op, NOW() - INTERVAL 6 DAY, NOW()),
-(CONCAT('UCO-', @yy, '-0002'), 55.00, 2, NULL, @op, NOW() - INTERVAL 2 DAY, NOW()),
+(CONCAT('UCO-', @yy, '-0001'), 60.00, 0, 1.90, @op, NOW() - INTERVAL 6 DAY, NOW()),
+(CONCAT('UCO-', @yy, '-0002'), 55.00, 0, NULL, @op, NOW() - INTERVAL 2 DAY, NOW()),
 (CONCAT('UCO-', @yy, '-0003'), 40.00, 0, NULL, @op, NOW(), NOW());
 
 INSERT INTO delivery_order (delivery_code, destination, liters, status, scheduled_date, created_by) VALUES
