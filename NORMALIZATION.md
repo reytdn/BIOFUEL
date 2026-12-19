@@ -18,15 +18,35 @@ The schema was checked table by table against 1NF, 2NF and 3NF. Import order is 
 | 7 | `pickup_request.pickup_collected_weight` was stored next to the volume it is calculated from | 3NF | Now a generated column (volume x 0.915), like the other weight columns. |
 | 8 | `test_result` had 8 measurement columns, most NULL for any one test (feedstock, B100, blend) | Sparse columns, mixed facts | Split: `test_result` (common) + `feedstock_test`, `b100_test`, `blend_test` (1:1 on `test_id`). View `v_test_detail` joins them back for the pages. |
 
+## Many-to-many links are associative entities
+
+Wherever two things can each have many of the other, the link is its own table with a composite primary key made of the two
+foreign keys, plus the facts that belong to the pair (not to either side alone).
+
+| Link | Associative table | Key | Facts about the pair |
+|---|---|---|---|
+| batch <-> pickup (a batch is made of many collections; one collection can be split over batches) | `batch_pickup` | `(batch_id, pickup_id)` | `liters` taken from that pickup |
+| batch <-> stage (a batch passes many stages; a stage holds many batches) | `batch_stage_log` | `(batch_id, stage_no)` | `entered_at`, `entered_by` |
+| delivery order <-> bin (an inbound order collects from several bins) | `delivery_bin` | `(delivery_id, bin_id)` | `liters` from that bin |
+| delivery order <-> batch (an outbound order delivers several released batches) | `delivery_batch` | `(delivery_id, batch_id)` | `liters` of that batch |
+| operator <-> team notification (every operator reads every alert) | `team_notification_read` | `(notification_id, operator_id)` | `read_at` |
+
+What this removed (all were the same fact stored twice, or a many-to-many squeezed into one column):
+- `batch_source` (litres per bin) repeated the litres of the pickups. Source bins are now found through the pickups (view `v_batch_source`).
+- `pickup_request.pickup_batch_id` pointed a pickup at one batch only. Replaced by `batch_pickup`.
+- `delivery_order.bin_id` / `batch_id` were an "exactly one is filled" pair of columns. Replaced by `delivery_bin` / `delivery_batch`.
+- `delivery_order.liters` repeated the litres of the order's lines. It is now their sum (view `v_delivery_total`).
+- `batch.stage` is kept as the batch's *current* stage (it is what the pages read and lock); the history is `batch_stage_log`.
+
+Existing database: run `database/migrate_associative.sql` once instead of re-importing. It copies the old links into the new tables.
+
 ## Kept on purpose
 - **`admin_accounts`, `operator_accounts`, `adviser_accounts`, `donor_accounts`**: same columns, but each is its own table so a foreign key
   (a deposit, a claim, a batch) can only point at an account of the right role. Merging them would drop that guarantee. They are in
   3NF; if you prefer one `user_account` table, say so and the role check moves into the application.
 - **`reward_claim.reward_name` and `cost`**: a record of the reward at the time of the claim, so a later rename or price change does not rewrite history.
 - **`test_result.outcome`**: the screening decision saved with the test (the limits can change later, a saved decision should not).
-- **`delivery_order.liters`**: the volume ordered at that time (a bin's oil changes after a pickup).
 - **`bin.bin_current_*`** and **generated `*_weight` columns**: the sensor's current reading, and values calculated by the database from litres.
-- **`delivery_order.bin_id` / `batch_id`**: exactly one is filled, depending on `order_type` (inbound: bin, outbound: batch).
 
 ## Check it yourself
 ```sql

@@ -10,6 +10,8 @@ adviser. Plain PHP with JSON endpoints and `fetch`; no framework, no build step.
    `schema.sql`, `auth.sql`, `portal.sql`, `donor_rewards_admin.sql`, `seed_admin.sql`, `seed.sql`, `seed_portal.sql`, `seed_operator.sql`, `seed_adviser.sql`.
    - **Upgrading from the earlier layout?** The keys changed (see Keys below), so drop the old `bioloop` database and
      import everything again. Existing data is not migrated; the seed files recreate the sample data.
+   - **Already have a database from the previous version of this project?** Run `database/migrate_associative.sql` once
+     (it turns the many-to-many links into associative tables and keeps your data) instead of re-importing.
    - The schema files are safe to re-run. The `seed*.sql` files are for the first install only.
 3. Open http://localhost/bioloop/ (database settings are in `config/config.php`).
 
@@ -65,6 +67,9 @@ scan waiting, with two detections to choose from.
   Bin Monitoring shows a detection's source as the donor's affiliation once verified, "Unverified" before.
   The review window lists detections from `DEPOSIT_MATCH_BEFORE_MIN` before to `DEPOSIT_MATCH_AFTER_MIN` after the scan.
   Balance = sum of `point_ledger`. Rate: editable on the admin Donor Reward page (`POINTS_PER_LITER` is the fallback).
+- **Many-to-many links** are associative tables (see `NORMALIZATION.md`): `batch_pickup` (which pickups made a batch, and how many
+  litres of each), `batch_stage_log` (when each batch reached each stage, and who moved it), `delivery_bin` and `delivery_batch`
+  (what a delivery order carries; one order can carry several bins or several released batches).
 - **Pickups:** `pickup_request` is the only pickup table. An operator logging a pickup completes the bin's open request
   (scheduled or en route) or records a new one already collected, and the bin level resets to 0.
 - **Bin health** (Optimal / Near capacity / Offline) is calculated in `includes/bins.php`, not stored.

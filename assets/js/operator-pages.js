@@ -71,14 +71,22 @@
       const bins = data.bins || []; const rel = data.released || [];
       const code = el.dataset.batch || '';
       form('Create delivery order', `<div class="seg-radio"><label><input type="radio" name="type" value="inbound" ${code ? '' : 'checked'}>Inbound</label><label><input type="radio" name="type" value="outbound" ${code ? 'checked' : ''}>Outbound</label></div>
-        <label><span id="refLabel">BIN OR BATCH</span><select name="reference"></select></label>
+        <span class="label" id="refLabel">BINS</span><div id="refList"></div>
+        <p class="hint" id="refHint"></p>
         <label>DESTINATION<select name="destination"></select></label>
-        <label>DATE<input name="date" type="date" min="${esc(data.today)}" value="${esc(data.today)}" required></label>`, 'Create order', (v) => act({ action: 'delivery_new', ...v }));
+        <label>DATE<input name="date" type="date" min="${esc(data.today)}" value="${esc(data.today)}" required></label>`, 'Create order', (v) => {
+        const references = $$('input[name=reference]:checked').map((i) => i.value);
+        if (!references.length) throw new Error(type() === 'inbound' ? 'Tick at least one bin.' : 'Tick at least one released batch.');
+        return act({ action: 'delivery_new', type: type(), references, destination: v.destination, date: v.date });
+      });
       const type = () => $('input[name=type]:checked').value;
       const sync = () => {
         const inb = type() === 'inbound';
-        $('#refLabel').textContent = inb ? 'BIN' : 'RELEASED BATCH';
-        $('select[name=reference]').innerHTML = inb ? bins.map((b) => opt(b.code, `${b.code} • ${b.location}`)).join('') : (rel.map((b) => opt(b.code, `${b.code} • ${num(b.liters)} L`, b.code === code)).join('') || opt('', 'No released batch yet'));
+        $('#refLabel').textContent = inb ? 'BINS TO COLLECT' : 'RELEASED BATCHES';
+        $('#refList').innerHTML = inb
+          ? bins.map((b) => `<label class="check"><input type="checkbox" name="reference" value="${esc(b.code)}"><span class="grow"><b>${esc(b.code)}</b> • ${esc(b.location)}</span></label>`).join('')
+          : (rel.map((b) => `<label class="check"><input type="checkbox" name="reference" value="${esc(b.code)}" ${b.code === code ? 'checked' : ''}><span class="grow"><b>${esc(b.code)}</b></span><b>${num(b.liters)} L</b></label>`).join('') || '<p class="empty">No released batch yet.</p>');
+        $('#refHint').textContent = inb ? 'One order can collect from several bins. The litres come from each bin\'s latest pickup.' : 'One order can deliver several released batches to the same recipient.';
         $('select[name=destination]').innerHTML = inb ? opt(data.hub, data.hub) : (data.recipients || []).map((r) => opt(r, r)).join('');
         $('select[name=destination]').disabled = inb;
       };

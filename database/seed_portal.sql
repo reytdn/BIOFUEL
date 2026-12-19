@@ -116,8 +116,8 @@ INSERT INTO batch (batch_code, liters, stage, created_by, created_at, updated_at
 (CONCAT('UCO-', @yy, '-0002'), 55.00, 2, @op, NOW() - INTERVAL 2 DAY, NOW()),
 (CONCAT('UCO-', @yy, '-0003'), 40.00, 0, @op, NOW(), NOW());
 
-INSERT INTO delivery_order (delivery_code, recipient_id, liters, status, scheduled_date, created_by) VALUES
-(CONCAT('DEL-', @yy, '-0001'), (SELECT recipient_id FROM recipient WHERE recipient_type = 'hub' LIMIT 1), 55.00, 'in_transit', CURDATE(), @op);
+INSERT INTO delivery_order (delivery_code, recipient_id, status, scheduled_date, created_by) VALUES
+(CONCAT('DEL-', @yy, '-0001'), (SELECT recipient_id FROM recipient WHERE recipient_type = 'hub' LIMIT 1), 'in_transit', CURDATE(), @op);
 
 -- A collection an operator logged: the bin was emptied five days ago.
 INSERT INTO pickup_request (pickup_code, pickup_bin_id, pickup_requester_id, pickup_status, pickup_load_volume,

@@ -39,12 +39,7 @@ function operator_state(): array
         'updated_at' => $r['updated_at'],
     ], $pdo->query('SELECT b.batch_id, b.batch_code, b.liters, b.stage, v.ffa_pct, b.updated_at FROM batch b LEFT JOIN v_batch_ffa v ON v.batch_id = b.batch_id ORDER BY b.batch_id DESC')->fetchAll());
 
-    $s = $pdo->prepare(
-        "SELECT d.delivery_id, d.delivery_code, d.order_type, r.recipient_name AS destination, d.liters, d.status, d.scheduled_date, d.delivered_at, l.location_name AS bin_location
-           FROM delivery_order d JOIN recipient r ON r.recipient_id = d.recipient_id LEFT JOIN bin b ON b.bin_id = d.bin_id LEFT JOIN location l ON l.location_id = b.location_id
-          WHERE d.status <> 'delivered' OR d.delivered_at >= ?
-          ORDER BY d.scheduled_date, d.delivery_id"
-    );
+    $s = $pdo->prepare(order_select_sql() . ' WHERE d.status <> \'delivered\' OR d.delivered_at >= ? ORDER BY d.scheduled_date, d.delivery_id');
     $s->execute([date('Y-m-d 00:00:00')]);
     $deliveries = array_map(fn ($r) => [
         'id'          => (int) $r['delivery_id'],
@@ -296,24 +291,17 @@ function create_batch(int $operatorId, ?float $liters, array $binCodes = []): st
 {
     return in_transaction(function (PDO $pdo) use ($operatorId, $liters, $binCodes) {
         $binCodes = array_values(array_unique(array_filter(array_map('strval', $binCodes))));
-        $sources  = [];   // bin_id => litres
-        $pickups  = [];   // pickup ids to mark as used
+        $lines    = [];   // pickup_id => litres that go into this batch (batch_pickup)
+        $bySource = [];   // bin_code => litres, for the activity text
         if ($binCodes) {
-            $in = implode(',', array_fill(0, count($binCodes), '?'));
-            $s = $pdo->prepare(
-                "SELECT p.pickup_id, b.bin_id, p.pickup_collected_volume AS v
-                   FROM pickup_request p JOIN bin b ON b.bin_id = p.pickup_bin_id
-                  WHERE p.pickup_status = 'collected' AND p.pickup_batch_id IS NULL AND b.bin_code IN ($in) FOR UPDATE"
-            );
-            $s->execute($binCodes);
-            foreach ($s->fetchAll() as $r) {
-                $sources[(int) $r['bin_id']] = ($sources[(int) $r['bin_id']] ?? 0) + (float) $r['v'];
-                $pickups[] = (int) $r['pickup_id'];
+            foreach (unbatched_pickups(true, $binCodes) as $p) {
+                $lines[$p['pickup_id']] = $p['remaining'];
+                $bySource[$p['bin_code']] = ($bySource[$p['bin_code']] ?? 0) + $p['remaining'];
             }
-            if (!$pickups) {
+            if (!$lines) {
                 throw new ApiError('Those bins have no collected oil waiting for a batch. Log a pickup first.', 409);
             }
-            $liters = round(array_sum($sources), 2);
+            $liters = round(array_sum($lines), 2);
         }
         if ($liters === null || $liters < 1 || $liters > 10000) {
             throw new ApiError('Volume must be from 1 to 10000 L.', 422);
@@ -324,14 +312,12 @@ function create_batch(int $operatorId, ?float $liters, array $binCodes = []): st
         $pdo->prepare('INSERT INTO batch (batch_code, liters, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
             ->execute([$code, $liters, $operatorId, $now, $now]);
         $batchId = (int) $pdo->lastInsertId();
-        foreach ($sources as $binId => $l) {
-            $pdo->prepare('INSERT INTO batch_source (batch_id, bin_id, liters) VALUES (?, ?, ?)')->execute([$batchId, $binId, round($l, 2)]);
+        $link = $pdo->prepare('INSERT INTO batch_pickup (batch_id, pickup_id, liters) VALUES (?, ?, ?)');
+        foreach ($lines as $pickupId => $l) {
+            $link->execute([$batchId, $pickupId, $l]);
         }
-        if ($pickups) {
-            $in = implode(',', array_fill(0, count($pickups), '?'));
-            $pdo->prepare("UPDATE pickup_request SET pickup_batch_id = ? WHERE pickup_id IN ($in)")->execute(array_merge([$batchId], $pickups));
-        }
-        log_activity($operatorId, 'batches', 'Created ' . $code, sprintf('%s%.1f L of UCO', $binCodes ? implode(', ', $binCodes) . ' • ' : '', $liters));
+        log_batch_stage($batchId, 0, $operatorId);
+        log_activity($operatorId, 'batches', 'Created ' . $code, sprintf('%s%.1f L of UCO', $bySource ? implode(', ', array_keys($bySource)) . ' • ' : '', $liters));
         notify_team('batches', $code . ' created', sprintf('%.1f L of used cooking oil is at intake.', $liters), 'batch-new:' . $code);
         return $code . ' created.';
     });
@@ -371,6 +357,7 @@ function advance_batch(int $batchId, int $expected, int $operatorId = 0): string
             throw new ApiError('The Admin gives final approval before a batch is marked Released.', 403);
         }
         $pdo->prepare('UPDATE batch SET stage = stage + 1, updated_at = ? WHERE batch_id = ?')->execute([now_sql(), $batchId]);
+        log_batch_stage($batchId, $stage + 1, $operatorId);
         if ($stage + 1 === FFA_STAGE) {
             ensure_pending_feedstock_test($pdo, $batchId);
         }
@@ -394,58 +381,70 @@ function save_ffa(int $batchId, float $ffa, int $operatorId = 0): string
 }
 
 /**
- * Inbound: a bin's oil goes to the hub. Outbound: a Released batch goes to an approved pilot recipient.
- * The route text on the pages is built from these columns.
+ * Inbound: the oil of one or more bins goes to the hub (a delivery_bin line per bin).
+ * Outbound: one or more Released batches go to an approved pilot recipient (a delivery_batch line per batch).
+ * $reference is a bin or batch code, or a list of them. The route text on the pages is built from these lines.
  */
-function create_delivery(int $operatorId, string $type, string $reference, string $destination, string $date): string
+function create_delivery(int $operatorId, string $type, string|array $reference, string $destination, string $date): string
 {
     return in_transaction(function (PDO $pdo) use ($operatorId, $type, $reference, $destination, $date) {
-        $binId = $batchId = null;
+        $codes = array_values(array_unique(array_filter(array_map(fn ($c) => trim((string) $c), (array) $reference))));
+        if (!$codes) {
+            throw new ApiError($type === 'inbound' ? 'Choose at least one bin.' : 'Choose at least one released batch.', 422);
+        }
+        $lines = [];   // [id, litres]
         if ($type === 'inbound') {
-            $s = $pdo->prepare('SELECT bin_id, bin_code, bin_current_volume FROM bin WHERE bin_code = ?');
-            $s->execute([strtoupper($reference)]);
-            $bin = $s->fetch();
-            if (!$bin) {
-                throw new ApiError('Choose a bin.', 422);
+            foreach ($codes as $c) {
+                $s = $pdo->prepare('SELECT bin_id, bin_code, bin_current_volume FROM bin WHERE bin_code = ?');
+                $s->execute([strtoupper($c)]);
+                $bin = $s->fetch();
+                if (!$bin) {
+                    throw new ApiError('Choose a bin.', 422);
+                }
+                // The litres to move: what the latest pickup collected, else what the bin holds now.
+                $q = $pdo->prepare("SELECT pickup_collected_volume FROM pickup_request WHERE pickup_bin_id = ? AND pickup_status = 'collected' ORDER BY pickup_collected_time DESC, pickup_id DESC LIMIT 1");
+                $q->execute([(int) $bin['bin_id']]);
+                $l = (float) ($q->fetchColumn() ?: $bin['bin_current_volume']);
+                if ($l <= 0) {
+                    throw new ApiError($bin['bin_code'] . ' has no oil to collect.', 409);
+                }
+                $lines[] = [(int) $bin['bin_id'], $l];
             }
-            // The litres to move: what the latest pickup collected, else what the bin holds now.
-            $q = $pdo->prepare("SELECT pickup_collected_volume FROM pickup_request WHERE pickup_bin_id = ? AND pickup_status = 'collected' ORDER BY pickup_collected_time DESC, pickup_id DESC LIMIT 1");
-            $q->execute([(int) $bin['bin_id']]);
-            $liters = (float) ($q->fetchColumn() ?: $bin['bin_current_volume']);
-            if ($liters <= 0) {
-                throw new ApiError($bin['bin_code'] . ' has no oil to collect.', 409);
-            }
-            $binId       = (int) $bin['bin_id'];
-            $q = $pdo->query("SELECT recipient_id, recipient_name FROM recipient WHERE recipient_type = 'hub' AND is_active = 1 ORDER BY recipient_id LIMIT 1");
-            $rec         = $q->fetch();
-            $what        = $bin['bin_code'];
+            $rec  = $pdo->query("SELECT recipient_id, recipient_name FROM recipient WHERE recipient_type = 'hub' AND is_active = 1 ORDER BY recipient_id LIMIT 1")->fetch();
+            $what = implode(', ', array_map('strtoupper', $codes));
         } elseif ($type === 'outbound') {
-            $s = $pdo->prepare('SELECT batch_id, batch_code, liters, stage FROM batch WHERE batch_code = ?');
-            $s->execute([$reference]);
-            $batch = $s->fetch();
-            if (!$batch) {
-                throw new ApiError('Choose a batch.', 422);
-            }
-            if ((int) $batch['stage'] !== count(batch_stages()) - 1) {
-                throw new ApiError($batch['batch_code'] . ' is not released yet. Only released batches can be delivered.', 409);
+            foreach ($codes as $c) {
+                $s = $pdo->prepare('SELECT batch_id, batch_code, liters, stage FROM batch WHERE batch_code = ?');
+                $s->execute([$c]);
+                $batch = $s->fetch();
+                if (!$batch) {
+                    throw new ApiError('Choose a batch.', 422);
+                }
+                if ((int) $batch['stage'] !== count(batch_stages()) - 1) {
+                    throw new ApiError($batch['batch_code'] . ' is not released yet. Only released batches can be delivered.', 409);
+                }
+                $lines[] = [(int) $batch['batch_id'], (float) $batch['liters']];
             }
             $q = $pdo->prepare("SELECT recipient_id, recipient_name FROM recipient WHERE recipient_name = ? AND recipient_type = 'pilot' AND is_active = 1");
             $q->execute([$destination]);
             if (!($rec = $q->fetch())) {
                 throw new ApiError('Outbound deliveries go only to approved pilot recipients.', 422);
             }
-            $batchId = (int) $batch['batch_id'];
-            $liters  = (float) $batch['liters'];
-            $what    = $batch['batch_code'];
+            $what = implode(', ', $codes);
         } else {
             throw new ApiError('Choose inbound or outbound.', 422);
         }
 
         $code = sequence_code($pdo, 'DEL', 4);
-        $pdo->prepare(
-            'INSERT INTO delivery_order (delivery_code, order_type, bin_id, batch_id, recipient_id, liters, scheduled_date, created_by, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-        )->execute([$code, $type, $binId, $batchId, (int) $rec['recipient_id'], $liters, $date, $operatorId, now_sql()]);
+        $pdo->prepare('INSERT INTO delivery_order (delivery_code, order_type, recipient_id, scheduled_date, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+            ->execute([$code, $type, (int) $rec['recipient_id'], $date, $operatorId, now_sql()]);
+        $deliveryId = (int) $pdo->lastInsertId();
+        $link = $pdo->prepare($type === 'inbound'
+            ? 'INSERT INTO delivery_bin (delivery_id, bin_id, liters) VALUES (?, ?, ?)'
+            : 'INSERT INTO delivery_batch (delivery_id, batch_id, liters) VALUES (?, ?, ?)');
+        foreach ($lines as [$id, $l]) {
+            $link->execute([$deliveryId, $id, $l]);
+        }
         $destination = $rec['recipient_name'];
         log_activity($operatorId, 'orders', 'Created ' . $code, $what . ($type === 'inbound' ? ' to hub' : ' to ' . strtolower($destination)));
         notify_team('deliveries', $code . ' scheduled', ucfirst($type) . ': ' . $what . ($type === 'inbound' ? ' to the hub' : ' to ' . strtolower($destination)) . ' on ' . date('M j', strtotime($date)) . '.', 'del-new:' . $code);
@@ -493,6 +492,7 @@ function release_batch(int $adminId, int $batchId): string
             throw new ApiError($b['batch_code'] . ' is not waiting for release.', 409);
         }
         $pdo->prepare('UPDATE batch SET stage = ?, updated_at = ? WHERE batch_id = ?')->execute([$last, now_sql(), $batchId]);
+        log_batch_stage($batchId, $last, $adminId);
         notify_team('batches', $b['batch_code'] . ' released', 'The Admin approved it. It can now be delivered to a pilot recipient.', 'batch-released:' . $b['batch_code']);
         return $b['batch_code'] . ' released.';
     });

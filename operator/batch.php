@@ -3,10 +3,12 @@ require_once __DIR__ . '/../includes/operator_page.php';
 $batch = find_batch((string) ($_GET['code'] ?? ''));
 if (!$batch) { http_response_code(404); header('Location: batch-records.php'); exit; }
 $pdo = db(); $id = (int) $batch['batch_id']; $stage = (int) $batch['stage']; $last = count(batch_stages()) - 1;
-$src = $pdo->prepare('SELECT b.bin_code, l.location_name, s.liters FROM batch_source s JOIN bin b ON b.bin_id = s.bin_id JOIN location l ON l.location_id = b.location_id WHERE s.batch_id = ? ORDER BY b.bin_code');
+$src = $pdo->prepare('SELECT b.bin_code, l.location_name, s.liters FROM v_batch_source s JOIN bin b ON b.bin_id = s.bin_id JOIN location l ON l.location_id = b.location_id WHERE s.batch_id = ? ORDER BY b.bin_code');
 $src->execute([$id]); $sources = $src->fetchAll();
+$history = batch_stage_history($id);
+$p = $pdo->prepare('SELECT pr.pickup_code, bn.bin_code, bp.liters FROM batch_pickup bp JOIN pickup_request pr ON pr.pickup_id = bp.pickup_id JOIN bin bn ON bn.bin_id = pr.pickup_bin_id WHERE bp.batch_id = ? ORDER BY pr.pickup_collected_time, pr.pickup_id'); $p->execute([$id]); $pickups = $p->fetchAll();
 $t = $pdo->prepare('SELECT * FROM v_test_detail WHERE batch_id = ? ORDER BY test_id'); $t->execute([$id]); $tests = $t->fetchAll();
-$d = $pdo->prepare('SELECT delivery_code, status, order_type FROM delivery_order WHERE batch_id = ? ORDER BY delivery_id DESC'); $d->execute([$id]); $orders = $d->fetchAll();
+$d = $pdo->prepare('SELECT d.delivery_code, d.status, d.order_type FROM delivery_batch x JOIN delivery_order d ON d.delivery_id = x.delivery_id WHERE x.batch_id = ? ORDER BY d.delivery_id DESC'); $d->execute([$id]); $orders = $d->fetchAll();
 $f = $pdo->prepare('SELECT ffa_pct FROM v_batch_ffa WHERE batch_id = ?'); $f->execute([$id]); $ffa = $f->fetchColumn(); $ffa = $ffa === false ? null : (float) $ffa;
 $needsFfa = $stage === FFA_STAGE && $ffa === null;
 if ($needsFfa) { $next = 'Enter FFA result'; }
@@ -25,9 +27,10 @@ require __DIR__ . '/../includes/portal_top.php';
   <div class="op-grid side">
     <div class="stack">
       <section class="card"><h2>Batch progress</h2>
-        <ol class="progress"><?php foreach (batch_stages() as $i => $name): ?><li class="<?= $i < $stage ? 'done' : ($i === $stage ? 'now' : '') ?>"><?= h($name) ?></li><?php endforeach; ?></ol>
+        <ol class="progress compact"><?php foreach (batch_stages() as $i => $name): ?><li class="<?= $i < $stage ? 'done' : ($i === $stage ? 'now' : '') ?>"><span><b><?= h($name) ?></b><?php if (isset($history[$i])): ?><small><?= h(fmt_when($history[$i]['at'])) ?><?= $history[$i]['who'] ? ' • ' . h($history[$i]['who']) : '' ?></small><?php endif; ?></span></li><?php endforeach; ?></ol>
       </section>
       <section class="card"><h2>Source bins</h2>
+        <?php if ($pickups): ?><p class="legend">Made from <?= count($pickups) ?> pickup<?= count($pickups) === 1 ? '' : 's' ?>: <?= h(implode(', ', array_map(fn ($x) => $x['pickup_code'] . ' (' . fmt_trim((float) $x['liters'], 1) . ' L)', $pickups))) ?></p><?php endif; ?>
         <?php if ($sources): ?><div class="table-wrap"><table><thead><tr><th>BIN</th><th>SITE</th><th>VOLUME</th></tr></thead><tbody>
           <?php foreach ($sources as $s): ?><tr><td class="code-cell"><?= h($s['bin_code']) ?></td><td><?= h($s['location_name']) ?></td><td><?= h(fmt_num((float) $s['liters'])) ?> L</td></tr><?php endforeach; ?>
         </tbody></table></div><?php else: ?><p class="empty">No source bins recorded for this batch.</p><?php endif; ?>

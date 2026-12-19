@@ -57,7 +57,7 @@ run_api(function () {
             if (parse_ymd($date) === null || $date < date('Y-m-d')) {
                 json_error('Choose today or a later date.', 422);
             }
-            $message = create_delivery($user['id'], (string) ($in['type'] ?? ''), (string) ($in['reference'] ?? ''), trim((string) ($in['destination'] ?? '')), $date);
+            $message = create_delivery($user['id'], (string) ($in['type'] ?? ''), is_array($in['references'] ?? null) ? $in['references'] : (string) ($in['reference'] ?? ''), trim((string) ($in['destination'] ?? '')), $date);
             break;
         case 'delivery_advance':
             $message = advance_delivery($id, (string) ($in['status'] ?? ''), $user['id']);

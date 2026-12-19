@@ -202,7 +202,7 @@ function batches_list(string $filter = 'all'): array
     $pdo = db();
     $rows = $pdo->query('SELECT batch_id, batch_code, liters, stage, created_at, updated_at FROM batch ORDER BY batch_id DESC')->fetchAll();
     $src = [];
-    foreach ($pdo->query('SELECT s.batch_id, b.bin_code FROM batch_source s JOIN bin b ON b.bin_id = s.bin_id ORDER BY b.bin_code')->fetchAll() as $r) {
+    foreach ($pdo->query('SELECT s.batch_id, b.bin_code FROM v_batch_source s JOIN bin b ON b.bin_id = s.bin_id ORDER BY b.bin_code')->fetchAll() as $r) {
         $src[(int) $r['batch_id']][] = $r['bin_code'];
     }
     $last = [];
@@ -241,14 +241,59 @@ function find_batch(string $code): ?array
     return $s->fetch() ?: null;
 }
 
+/** Every stage a batch has reached and when (batch_stage_log): stage_no => ['at' => datetime, 'who' => name]. */
+function batch_stage_history(int $batchId): array
+{
+    $s = db()->prepare(
+        "SELECT g.stage_no, g.entered_at, COALESCE(CONCAT(oa.first_name, ' ', oa.last_name), CONCAT(aa.first_name, ' ', aa.last_name)) AS who
+           FROM batch_stage_log g
+           LEFT JOIN operator_accounts oa ON oa.credential_id = g.entered_by LEFT JOIN admin_accounts aa ON aa.credential_id = g.entered_by
+          WHERE g.batch_id = ? ORDER BY g.stage_no"
+    );
+    $s->execute([$batchId]);
+    $out = [];
+    foreach ($s->fetchAll() as $r) {
+        $out[(int) $r['stage_no']] = ['at' => $r['entered_at'], 'who' => $r['who']];
+    }
+    return $out;
+}
+
+/** Records that a batch entered a stage (batch_stage_log). A stage is logged once; repeating it changes nothing. */
+function log_batch_stage(int $batchId, int $stage, ?int $userId): void
+{
+    db()->prepare('INSERT IGNORE INTO batch_stage_log (batch_id, stage_no, entered_at, entered_by) VALUES (?, ?, ?, ?)')
+        ->execute([$batchId, $stage, now_sql(), $userId ?: null]);
+}
+
+/**
+ * Collected oil that is not in a batch yet, per pickup: what the pickup took out minus what batch_pickup already gave to batches.
+ * @return array<int, array{pickup_id:int, bin_id:int, bin_code:string, location_name:string, remaining:float}>
+ */
+function unbatched_pickups(bool $lock = false, array $binCodes = []): array
+{
+    $sql = "SELECT p.pickup_id, b.bin_id, b.bin_code, l.location_name, p.pickup_collected_volume - COALESCE(u.used, 0) AS remaining
+              FROM pickup_request p
+              JOIN bin b ON b.bin_id = p.pickup_bin_id JOIN location l ON l.location_id = b.location_id
+              LEFT JOIN (SELECT pickup_id, SUM(liters) AS used FROM batch_pickup GROUP BY pickup_id) u ON u.pickup_id = p.pickup_id
+             WHERE p.pickup_status = 'collected' AND p.pickup_collected_volume - COALESCE(u.used, 0) > 0.004";
+    if ($binCodes) {
+        $sql .= ' AND b.bin_code IN (' . implode(',', array_fill(0, count($binCodes), '?')) . ')';
+    }
+    $s = db()->prepare($sql . ' ORDER BY b.bin_code, p.pickup_id' . ($lock ? ' FOR UPDATE' : ''));
+    $s->execute($binCodes);
+    return array_map(fn ($r) => ['pickup_id' => (int) $r['pickup_id'], 'bin_id' => (int) $r['bin_id'], 'bin_code' => $r['bin_code'],
+                                 'location_name' => $r['location_name'], 'remaining' => round((float) $r['remaining'], 2)], $s->fetchAll());
+}
+
 /** Bins that have collected oil which is not in a batch yet: the choices on the New batch form. */
 function bins_with_unbatched_oil(): array
 {
-    return db()->query(
-        "SELECT b.bin_code, l.location_name, ROUND(SUM(p.pickup_collected_volume), 1) AS liters
-           FROM pickup_request p JOIN bin b ON b.bin_id = p.pickup_bin_id JOIN location l ON l.location_id = b.location_id
-          WHERE p.pickup_status = 'collected' AND p.pickup_batch_id IS NULL GROUP BY b.bin_id ORDER BY b.bin_code"
-    )->fetchAll();
+    $out = [];
+    foreach (unbatched_pickups() as $p) {
+        $out[$p['bin_code']] ??= ['bin_code' => $p['bin_code'], 'location_name' => $p['location_name'], 'liters' => 0.0];
+        $out[$p['bin_code']]['liters'] = round($out[$p['bin_code']]['liters'] + $p['remaining'], 1);
+    }
+    return array_values($out);
 }
 
 /* ---------- Tests ---------- */
@@ -285,13 +330,32 @@ function order_route(array $d): string
     return 'Hub to ' . strtolower($d['destination']);
 }
 
-function orders_list(string $filter = 'all'): array
+/**
+ * The delivery order SELECT shared by the operator pages, the dashboard and the admin Logistics page.
+ * What an order carries comes from the associative tables: bins from delivery_bin, batches from delivery_batch.
+ * bin_code / batch_code / bin_location are comma lists (an order can carry several), liters is the sum of its lines.
+ */
+function order_select_sql(): string
 {
-    $sql = "SELECT d.*, r.recipient_name AS destination, b.bin_code, l.location_name AS bin_location, ba.batch_code, c.access_level AS creator_role,
+    return "SELECT d.*, r.recipient_name AS destination, t.liters,
+                   (SELECT GROUP_CONCAT(b.bin_code ORDER BY b.bin_code SEPARATOR ', ')
+                      FROM delivery_bin x JOIN bin b ON b.bin_id = x.bin_id WHERE x.delivery_id = d.delivery_id) AS bin_code,
+                   (SELECT GROUP_CONCAT(DISTINCT l.location_name ORDER BY l.location_name SEPARATOR ', ')
+                      FROM delivery_bin x JOIN bin b ON b.bin_id = x.bin_id JOIN location l ON l.location_id = b.location_id WHERE x.delivery_id = d.delivery_id) AS bin_location,
+                   (SELECT GROUP_CONCAT(ba.batch_code ORDER BY ba.batch_code SEPARATOR ', ')
+                      FROM delivery_batch x JOIN batch ba ON ba.batch_id = x.batch_id WHERE x.delivery_id = d.delivery_id) AS batch_code,
+                   c.access_level AS creator_role,
                    COALESCE(CONCAT(oa.first_name, ' ', oa.last_name), CONCAT(aa.first_name, ' ', aa.last_name)) AS creator_name
-              FROM delivery_order d JOIN recipient r ON r.recipient_id = d.recipient_id LEFT JOIN bin b ON b.bin_id = d.bin_id LEFT JOIN location l ON l.location_id = b.location_id LEFT JOIN batch ba ON ba.batch_id = d.batch_id
+              FROM delivery_order d
+              JOIN recipient r ON r.recipient_id = d.recipient_id
+              JOIN v_delivery_total t ON t.delivery_id = d.delivery_id
               LEFT JOIN user_credentials c ON c.credential_id = d.created_by
               LEFT JOIN operator_accounts oa ON oa.credential_id = d.created_by LEFT JOIN admin_accounts aa ON aa.credential_id = d.created_by";
+}
+
+function orders_list(string $filter = 'all'): array
+{
+    $sql  = order_select_sql();
     $args = [];
     if ($filter === 'inbound' || $filter === 'outbound') {
         $sql .= ' WHERE d.order_type = ?';
@@ -300,6 +364,22 @@ function orders_list(string $filter = 'all'): array
     $s = db()->prepare($sql . ' ORDER BY d.scheduled_date DESC, d.delivery_id DESC');
     $s->execute($args);
     return array_map(fn ($d) => $d + ['route' => order_route($d), 'ref' => $d['bin_code'] ?? $d['batch_code'] ?? '—'], $s->fetchAll());
+}
+
+/** The batches an order carries (delivery_batch), with the litres each one has on that order. */
+function order_batches(int $deliveryId): array
+{
+    $s = db()->prepare('SELECT ba.batch_code, ba.stage, x.liters FROM delivery_batch x JOIN batch ba ON ba.batch_id = x.batch_id WHERE x.delivery_id = ? ORDER BY ba.batch_code');
+    $s->execute([$deliveryId]);
+    return $s->fetchAll();
+}
+
+/** The bins an order collects from (delivery_bin), with the litres taken from each. */
+function order_bins(int $deliveryId): array
+{
+    $s = db()->prepare('SELECT b.bin_code, l.location_name, x.liters FROM delivery_bin x JOIN bin b ON b.bin_id = x.bin_id JOIN location l ON l.location_id = b.location_id WHERE x.delivery_id = ? ORDER BY b.bin_code');
+    $s->execute([$deliveryId]);
+    return $s->fetchAll();
 }
 
 function find_order(string $code): ?array
@@ -319,9 +399,10 @@ const ORDER_STATUS = ['scheduled' => ['Scheduled', 'warn'], 'in_transit' => ['In
 function pickups_list(string $binCode = 'all'): array
 {
     $sql = "SELECT p.pickup_code, b.bin_code, l.location_name, p.pickup_collected_time, p.pickup_note,
-                   p.pickup_collected_weight AS kg, ba.batch_code
+                   p.pickup_collected_weight AS kg,
+                   (SELECT GROUP_CONCAT(ba.batch_code ORDER BY ba.batch_code SEPARATOR ', ') FROM batch_pickup bp JOIN batch ba ON ba.batch_id = bp.batch_id WHERE bp.pickup_id = p.pickup_id) AS batch_code
               FROM pickup_request p JOIN bin b ON b.bin_id = p.pickup_bin_id JOIN location l ON l.location_id = b.location_id
-              LEFT JOIN batch ba ON ba.batch_id = p.pickup_batch_id WHERE p.pickup_status = 'collected'";
+              WHERE p.pickup_status = 'collected'";
     $args = [];
     if ($binCode !== 'all') {
         $sql .= ' AND b.bin_code = ?';

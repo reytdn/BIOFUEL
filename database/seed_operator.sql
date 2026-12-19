@@ -14,15 +14,23 @@ SET @k3 = (SELECT batch_id FROM batch WHERE batch_code = CONCAT('UCO-', @yy, '-0
 
 -- Batch 1 is released (Admin approved), batch 2 is waiting for its FFA result, batch 3 is at intake.
 UPDATE batch SET stage = 6 WHERE batch_id = @k1;
-INSERT INTO batch_source (batch_id, bin_id, liters) VALUES (@k1, @b1, 60.00), (@k2, @b1, 30.00), (@k2, @b2, 25.00), (@k3, @b3, 40.00);
+-- batch <-> stage history: one row per stage a batch has reached (dev data: a stage every 8 hours after creation).
+INSERT INTO batch_stage_log (batch_id, stage_no, entered_at, entered_by)
+SELECT b.batch_id, s.stage_no, LEAST(b.created_at + INTERVAL s.stage_no * 8 HOUR, NOW()), b.created_by
+  FROM batch b JOIN batch_stage s ON s.stage_no <= b.stage;
 
--- The old PU-0001 pickup went into batch 1; two newer ones went into batches 2 and 3.
-UPDATE pickup_request SET pickup_batch_id = @k1 WHERE pickup_code = CONCAT('PU-', @yy, '-0001');
+-- Two newer pickups. The old PU-0001 (120 L from BIN-001) is split: 60 L went into batch 1 and the rest is still unbatched.
 INSERT INTO pickup_request (pickup_code, pickup_bin_id, pickup_requester_id, pickup_status, pickup_load_volume, pickup_requested_at, pickup_scheduled_time,
-                            pickup_collected_time, pickup_collected_by, pickup_collected_volume, pickup_batch_id) VALUES
-(CONCAT('PU-', @yy, '-0002'), @b1, @op, 'collected', 30.00, NOW() - INTERVAL 3 DAY, NOW() - INTERVAL 3 DAY, NOW() - INTERVAL 3 DAY, @op, 30.00, @k2),
-(CONCAT('PU-', @yy, '-0003'), @b2, @op, 'collected', 25.00, NOW() - INTERVAL 2 DAY, NOW() - INTERVAL 2 DAY, NOW() - INTERVAL 2 DAY, @op, 25.00, @k2),
-(CONCAT('PU-', @yy, '-0004'), @b3, @op, 'collected', 40.00, NOW() - INTERVAL 1 DAY, NOW() - INTERVAL 1 DAY, NOW() - INTERVAL 1 DAY, @op, 40.00, @k3);
+                            pickup_collected_time, pickup_collected_by, pickup_collected_volume) VALUES
+(CONCAT('PU-', @yy, '-0002'), @b1, @op, 'collected', 30.00, NOW() - INTERVAL 3 DAY, NOW() - INTERVAL 3 DAY, NOW() - INTERVAL 3 DAY, @op, 30.00),
+(CONCAT('PU-', @yy, '-0003'), @b2, @op, 'collected', 25.00, NOW() - INTERVAL 2 DAY, NOW() - INTERVAL 2 DAY, NOW() - INTERVAL 2 DAY, @op, 25.00),
+(CONCAT('PU-', @yy, '-0004'), @b3, @op, 'collected', 40.00, NOW() - INTERVAL 1 DAY, NOW() - INTERVAL 1 DAY, NOW() - INTERVAL 1 DAY, @op, 40.00);
+SET @p1 = (SELECT pickup_id FROM pickup_request WHERE pickup_code = CONCAT('PU-', @yy, '-0001'));
+SET @p2 = (SELECT pickup_id FROM pickup_request WHERE pickup_code = CONCAT('PU-', @yy, '-0002'));
+SET @p3 = (SELECT pickup_id FROM pickup_request WHERE pickup_code = CONCAT('PU-', @yy, '-0003'));
+SET @p4 = (SELECT pickup_id FROM pickup_request WHERE pickup_code = CONCAT('PU-', @yy, '-0004'));
+-- batch <-> pickup (many-to-many): batch 2 is made of two pickups from two bins, PU-0001 feeds batch 1 only in part.
+INSERT INTO batch_pickup (batch_id, pickup_id, liters) VALUES (@k1, @p1, 60.00), (@k2, @p2, 30.00), (@k2, @p3, 25.00), (@k3, @p4, 40.00);
 UPDATE code_counters SET last_number = 4 WHERE counter_key = 'PU' AND year_code = @yy;
 
 -- Tests: batch 1 passed everything, batch 2 is waiting for titration.
@@ -41,9 +49,13 @@ INSERT INTO code_counters (counter_key, year_code, last_number) VALUES ('TEST', 
   ON DUPLICATE KEY UPDATE last_number = 4;
 
 -- Deliveries: the seeded DEL-0001 becomes an inbound order; add a delivered outbound one.
-UPDATE delivery_order SET order_type = 'inbound', bin_id = @b2, in_transit_at = NOW() - INTERVAL 2 HOUR WHERE delivery_code = CONCAT('DEL-', @yy, '-0001');
-INSERT INTO delivery_order (delivery_code, order_type, batch_id, recipient_id, liters, status, scheduled_date, in_transit_at, delivered_at, created_by, created_at) VALUES
-(CONCAT('DEL-', @yy, '-0002'), 'outbound', @k1, (SELECT recipient_id FROM recipient WHERE recipient_name = 'Farm cooperative'), 60.00, 'delivered', CURDATE() - INTERVAL 4 DAY, NOW() - INTERVAL 4 DAY, NOW() - INTERVAL 4 DAY + INTERVAL 2 HOUR, @op, NOW() - INTERVAL 5 DAY);
+UPDATE delivery_order SET order_type = 'inbound', in_transit_at = NOW() - INTERVAL 2 HOUR WHERE delivery_code = CONCAT('DEL-', @yy, '-0001');
+SET @d1 = (SELECT delivery_id FROM delivery_order WHERE delivery_code = CONCAT('DEL-', @yy, '-0001'));
+INSERT INTO delivery_bin (delivery_id, bin_id, liters) VALUES (@d1, @b2, 55.00);   -- delivery <-> bin (inbound)
+INSERT INTO delivery_order (delivery_code, order_type, recipient_id, status, scheduled_date, in_transit_at, delivered_at, created_by, created_at) VALUES
+(CONCAT('DEL-', @yy, '-0002'), 'outbound', (SELECT recipient_id FROM recipient WHERE recipient_name = 'Farm cooperative'), 'delivered', CURDATE() - INTERVAL 4 DAY, NOW() - INTERVAL 4 DAY, NOW() - INTERVAL 4 DAY + INTERVAL 2 HOUR, @op, NOW() - INTERVAL 5 DAY);
+SET @d2 = (SELECT delivery_id FROM delivery_order WHERE delivery_code = CONCAT('DEL-', @yy, '-0002'));
+INSERT INTO delivery_batch (delivery_id, batch_id, liters) VALUES (@d2, @k1, 60.00);   -- delivery <-> batch (outbound)
 UPDATE code_counters SET last_number = 2 WHERE counter_key = 'DEL' AND year_code = @yy;
 
 INSERT INTO team_notification (kind, title, body, ref, created_at) VALUES

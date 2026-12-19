@@ -74,13 +74,11 @@ CREATE TABLE IF NOT EXISTS pickup_request (
     pickup_collected_volume DECIMAL(7,2) NULL,             -- litres actually taken out
     pickup_collected_weight DECIMAL(8,2) GENERATED ALWAYS AS (ROUND(pickup_collected_volume * 0.915, 2)) STORED,
     pickup_note             VARCHAR(255) NULL,
-    pickup_batch_id         INT UNSIGNED NULL,             -- the batch this collection went into (set when the batch is created; no FK because batch is defined below)
     pickup_delivered_time   DATETIME     NULL,
     PRIMARY KEY (pickup_id),
     UNIQUE KEY uq_pickup_code (pickup_code),
     KEY idx_pickup_bin_status (pickup_bin_id, pickup_status),
     KEY idx_pickup_collected (pickup_collected_time),
-    KEY idx_pickup_batch (pickup_batch_id),
     CONSTRAINT fk_pickup_bin       FOREIGN KEY (pickup_bin_id)       REFERENCES bin (bin_id),
     CONSTRAINT fk_pickup_requester FOREIGN KEY (pickup_requester_id) REFERENCES user_credentials (credential_id),
     CONSTRAINT fk_pickup_collector FOREIGN KEY (pickup_collected_by) REFERENCES operator_accounts (credential_id)
@@ -207,14 +205,15 @@ CREATE TABLE IF NOT EXISTS recipient (
 INSERT IGNORE INTO recipient (recipient_name, recipient_type) VALUES
 ('Processing hub', 'hub'), ('Barangay generator set', 'pilot'), ('Farm cooperative', 'pilot');
 
+-- A delivery order is the trip itself: type, recipient, date and status. WHAT it carries is in the two
+-- associative tables below (delivery_bin for inbound, delivery_batch for outbound), so one order can carry
+-- several bins or several released batches, and a bin or batch can appear in several orders over time.
+-- The order's litres are the sum of its lines (view v_delivery_total), not a second copy of the same number.
 CREATE TABLE IF NOT EXISTS delivery_order (
     delivery_id    INT UNSIGNED NOT NULL AUTO_INCREMENT,
     delivery_code  VARCHAR(13)  NOT NULL,                  -- natural key, DEL-26-0001
-    order_type     ENUM('inbound','outbound') NOT NULL DEFAULT 'outbound',   -- inbound = bin to hub, outbound = released batch to a pilot recipient
-    bin_id         INT UNSIGNED NULL,                      -- inbound: the bin being collected
-    batch_id       INT UNSIGNED NULL,                      -- outbound: the released batch being delivered
+    order_type     ENUM('inbound','outbound') NOT NULL DEFAULT 'outbound',   -- inbound = bins to hub, outbound = released batches to a pilot recipient
     recipient_id   INT UNSIGNED NOT NULL,
-    liters         DECIMAL(8,2) NOT NULL,
     status         ENUM('scheduled','in_transit','delivered') NOT NULL DEFAULT 'scheduled',
     scheduled_date DATE         NOT NULL,
     in_transit_at  DATETIME     NULL,
@@ -225,21 +224,61 @@ CREATE TABLE IF NOT EXISTS delivery_order (
     UNIQUE KEY uq_delivery_code (delivery_code),
     KEY ix_delivery_status (status, scheduled_date),
     CONSTRAINT fk_delivery_creator   FOREIGN KEY (created_by)   REFERENCES user_credentials (credential_id),
-    CONSTRAINT fk_delivery_bin       FOREIGN KEY (bin_id)       REFERENCES bin (bin_id),
-    CONSTRAINT fk_delivery_batch     FOREIGN KEY (batch_id)     REFERENCES batch (batch_id),
     CONSTRAINT fk_delivery_recipient FOREIGN KEY (recipient_id) REFERENCES recipient (recipient_id)
+) ENGINE=InnoDB;
+
+-- ASSOCIATIVE ENTITY  delivery_order <-> bin   (inbound: which bins an order collects, and how much from each)
+CREATE TABLE IF NOT EXISTS delivery_bin (
+    delivery_id INT UNSIGNED NOT NULL,
+    bin_id      INT UNSIGNED NOT NULL,
+    liters      DECIMAL(8,2) NOT NULL,                     -- the oil to move from this bin on this order
+    PRIMARY KEY (delivery_id, bin_id),
+    KEY ix_delivery_bin_bin (bin_id),
+    CONSTRAINT fk_dbin_delivery FOREIGN KEY (delivery_id) REFERENCES delivery_order (delivery_id) ON DELETE CASCADE,
+    CONSTRAINT fk_dbin_bin      FOREIGN KEY (bin_id)      REFERENCES bin (bin_id)
+) ENGINE=InnoDB;
+
+-- ASSOCIATIVE ENTITY  delivery_order <-> batch   (outbound: which released batches an order delivers)
+CREATE TABLE IF NOT EXISTS delivery_batch (
+    delivery_id INT UNSIGNED NOT NULL,
+    batch_id    INT UNSIGNED NOT NULL,
+    liters      DECIMAL(8,2) NOT NULL,                     -- the volume of this batch on this order
+    PRIMARY KEY (delivery_id, batch_id),
+    KEY ix_delivery_batch_batch (batch_id),
+    CONSTRAINT fk_dbat_delivery FOREIGN KEY (delivery_id) REFERENCES delivery_order (delivery_id) ON DELETE CASCADE,
+    CONSTRAINT fk_dbat_batch    FOREIGN KEY (batch_id)    REFERENCES batch (batch_id)
 ) ENGINE=InnoDB;
 
 /* ---------- Operator portal: sources, tests, team inbox, activity ---------- */
 
--- Which bins fed a batch and how many litres each gave (Batch detail > Source bins).
-CREATE TABLE IF NOT EXISTS batch_source (
-    batch_id INT UNSIGNED NOT NULL,
-    bin_id   INT UNSIGNED NOT NULL,
-    liters   DECIMAL(8,2) NOT NULL,
-    PRIMARY KEY (batch_id, bin_id),
-    CONSTRAINT fk_bsrc_batch FOREIGN KEY (batch_id) REFERENCES batch (batch_id) ON DELETE CASCADE,
-    CONSTRAINT fk_bsrc_bin   FOREIGN KEY (bin_id)   REFERENCES bin (bin_id)
+-- ASSOCIATIVE ENTITY  batch <-> pickup_request
+-- A batch is made from many collections, and the oil of one collection can be split across batches, so this is
+-- many-to-many. `liters` is how much of that pickup went into that batch. It replaces both the old batch_source
+-- table (bin litres, which were the same pickup litres added up) and pickup_batch_id (a one-batch pointer).
+-- The source bins of a batch are found through the pickup (view v_batch_source), so they are never stored twice.
+CREATE TABLE IF NOT EXISTS batch_pickup (
+    batch_id  INT UNSIGNED NOT NULL,
+    pickup_id INT UNSIGNED NOT NULL,
+    liters    DECIMAL(8,2) NOT NULL,
+    PRIMARY KEY (batch_id, pickup_id),
+    KEY ix_batch_pickup_pickup (pickup_id),
+    CONSTRAINT fk_bp_batch  FOREIGN KEY (batch_id)  REFERENCES batch (batch_id) ON DELETE CASCADE,
+    CONSTRAINT fk_bp_pickup FOREIGN KEY (pickup_id) REFERENCES pickup_request (pickup_id)
+) ENGINE=InnoDB;
+
+-- ASSOCIATIVE ENTITY  batch <-> batch_stage
+-- Every batch passes through many stages and every stage holds many batches. One row = the moment a batch entered
+-- a stage and who moved it (an operator, or the admin for Released). batch.stage stays as the current stage.
+CREATE TABLE IF NOT EXISTS batch_stage_log (
+    batch_id   INT UNSIGNED     NOT NULL,
+    stage_no   TINYINT UNSIGNED NOT NULL,
+    entered_at DATETIME         NOT NULL,
+    entered_by INT UNSIGNED     NULL,                      -- user_credentials: operator or admin
+    PRIMARY KEY (batch_id, stage_no),
+    KEY ix_stage_log_stage (stage_no),
+    CONSTRAINT fk_bsl_batch FOREIGN KEY (batch_id) REFERENCES batch (batch_id) ON DELETE CASCADE,
+    CONSTRAINT fk_bsl_stage FOREIGN KEY (stage_no) REFERENCES batch_stage (stage_no),
+    CONSTRAINT fk_bsl_user  FOREIGN KEY (entered_by) REFERENCES user_credentials (credential_id)
 ) ENGINE=InnoDB;
 
 -- One row per test. A feedstock test is created as 'pending' when a batch reaches FFA screening
@@ -340,3 +379,16 @@ CREATE OR REPLACE VIEW v_batch_ffa AS
 SELECT t.batch_id, f.ffa_pct
   FROM test_result t JOIN feedstock_test f ON f.test_id = t.test_id
  WHERE t.test_id = (SELECT MAX(t2.test_id) FROM test_result t2 JOIN feedstock_test f2 ON f2.test_id = t2.test_id WHERE t2.batch_id = t.batch_id);
+
+-- Source bins of a batch: its pickups added up per bin.
+CREATE OR REPLACE VIEW v_batch_source AS
+SELECT bp.batch_id, pr.pickup_bin_id AS bin_id, SUM(bp.liters) AS liters
+  FROM batch_pickup bp JOIN pickup_request pr ON pr.pickup_id = bp.pickup_id
+ GROUP BY bp.batch_id, pr.pickup_bin_id;
+
+-- Litres of a delivery order: the sum of what it carries.
+CREATE OR REPLACE VIEW v_delivery_total AS
+SELECT d.delivery_id,
+       COALESCE((SELECT SUM(liters) FROM delivery_bin   WHERE delivery_id = d.delivery_id), 0) +
+       COALESCE((SELECT SUM(liters) FROM delivery_batch WHERE delivery_id = d.delivery_id), 0) AS liters
+  FROM delivery_order d;
