@@ -21,7 +21,8 @@ run_api(function () {
         'SELECT d.deposit_id, d.deposit_volume, d.deposit_weight, d.deposited_at, f.affiliation_name
            FROM deposit d
            JOIN bin b ON b.bin_id = d.bin_id
-           LEFT JOIN donor_accounts a ON a.credential_id = d.donor_id
+           LEFT JOIN donor_deposit e ON e.deposit_id = d.deposit_id
+           LEFT JOIN donor_accounts a ON a.credential_id = e.donor_id
            LEFT JOIN affiliation f ON f.affiliation_id = a.affiliation_id
           WHERE b.bin_code = ?' . $rangeSql . '
           ORDER BY d.deposited_at DESC, d.deposit_id DESC

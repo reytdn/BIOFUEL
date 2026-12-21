@@ -11,7 +11,7 @@ $navItems = [
     ['dashboard',         'Dashboard',            'i-home',       'dashboard.php'],
     ['bin-monitoring',    'Bin Monitoring',       'i-trash',      'bin-monitoring.php'],
     ['testing-records',   'Testing Records',      'i-flask',      null],
-    ['logistics',         'Logistics Operations', 'i-truck',      null],
+    ['logistics',         'Logistics Operations', 'i-truck',      'logistics.php'],
     ['accounts-finances', 'Accounts & Finances',  'i-wallet',     null],
     ['donor-rewards',     'Donor Reward System',  'i-trophy',     'donor-rewards.php'],
     ['analytics',         'Analytics',            'i-chart',      null],

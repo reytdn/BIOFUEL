@@ -7,7 +7,6 @@
   const bin = (id) => state.bins.find((b) => b.id === id);
   const batch = (id) => state.batches.find((b) => b.id === Number(id));
   const released = () => state.stages.length - 1;
-  const needsFfa = (b) => b.stage === state.ffa_stage && b.ffa_pct === null;
   const DELIVERY = { scheduled: ['Scheduled', 'warn', 'Start trip'], in_transit: ['In transit', '', 'Mark delivered'], delivered: ['Delivered', '', null] };
   const row = (act, id, iconId, title, sub, extra = '') => `<li><button type="button" class="row" data-act="${act}" data-id="${esc(id)}" data-key="${act}-${esc(id)}">
     <span class="icon-box">${icon(iconId)}</span><span class="grow"><b>${esc(title)}</b><small>${esc(sub)}</small></span>${extra}</button></li>`;
@@ -18,16 +17,18 @@
     const offline = s.bins.filter((b) => b.health === 'offline');
     const active = s.batches.filter((b) => b.stage < released());
     const open = s.deliveries.filter((d) => d.status !== 'delivered');
-    const waitingFfa = s.batches.filter(needsFfa);
 
     text('#sBins', full.length);
     text('#sBinsNote', full.length ? `${full.map((b) => b.id).join(', ')} reached the threshold` : offline.length ? `${offline.length} bin(s) offline` : 'All bins have room');
-    text('#sPending', s.pending.length);
-    text('#sPendingNote', s.pending.length ? `Oldest: ${s.pending[0].code}` : 'Nothing waiting');
     text('#sBatches', active.length);
-    text('#sBatchesNote', waitingFfa.length ? `${waitingFfa.length} awaiting an FFA result` : `${s.batches.length - active.length} released`);
-    text('#sDeliveries', open.length);
-    text('#sDeliveriesNote', `${open.filter((d) => d.status === 'in_transit').length} in transit • ${s.pickups_today} pickup(s) today`);
+    const qc = s.batches.filter((b) => b.stage === s.stages.length - 2).length;
+    text('#sBatchesNote', qc ? `${qc} in ${s.stages[s.stages.length - 2]}` : `${s.batches.length - active.length} released`);
+    text('#sTests', s.tests_failing.length);
+    text('#sTestsNote', s.tests_failing.length ? `${s.tests_failing[0].parameter} • ${s.tests_failing[0].batch}` : 'Nothing outside its limit');
+    const today = open.filter((d) => d.status === 'in_transit' || d.date <= s.today);
+    text('#sDeliveries', today.length);
+    text('#sDeliveriesNote', today.length ? `${today[0].code} ${today[0].status === 'in_transit' ? 'in transit' : 'scheduled'}` : `${s.pickups_today} pickup(s) today`);
+    text('#sPending', s.pending.length ? `${s.pending.length} waiting` : '');
 
     html('#binList', s.bins.map((b) => `<li><button type="button" class="row bin-row" data-act="bin" data-id="${esc(b.id)}" data-key="bin-${esc(b.id)}">
       <span><b>${esc(b.id)}</b><small>${esc(b.location)}</small></span>
@@ -37,8 +38,8 @@
     const tasks = [
       ...full.map((b) => row('bin', b.id, 'clipboard', `Pick up ${b.id}`, b.location)),
       ...s.pending.slice(0, 3).map((p) => row('review', p.id, 'droplet', `Verify ${p.code}`, `${p.affiliation} • ${p.bin_code}`)),
-      ...waitingFfa.map((b) => row('batch', b.id, 'flask', 'Enter FFA titration', `${b.code} • feedstock test`)),
-      ...open.filter((d) => d.date <= s.today).map((d) => row('delivery', d.id, 'truck', d.status === 'in_transit' ? 'Confirm delivery' : 'Send delivery', `${d.code} • ${d.destination}`)),
+      ...s.tests_failing.slice(0, 3).map((t) => `<li><a class="row" href="test.php?code=${encodeURIComponent(t.code)}"><span class="icon-box">${icon('flask')}</span><span class="grow"><b>Review ${esc(t.code)}</b><small>${esc(t.parameter)} • ${esc(t.batch)}</small></span></a></li>`),
+      ...open.filter((d) => d.date <= s.today).map((d) => row('delivery', d.id, 'truck', d.status === 'in_transit' ? 'Confirm delivery' : 'Send delivery', `${d.code} • ${d.route}`)),
     ];
     html('#tasks', tasks.join('') || '<li class="empty">All caught up.</li>');
 
@@ -47,7 +48,7 @@
 
     html('#pendingList', s.pending.map((p) => row('review', p.id, 'droplet', `${p.code} • ${p.affiliation}`, `${p.donor} • ${p.bin_code} • ${stamp(p.scanned_at)}`, `${((c) => (c ? `<b>${num(c.liters)} L detected</b>` : '<span class="muted">No match yet</span>'))(p.candidates.find((x) => x.id === p.suggested))}<span class="pill">Review</span>`)).join('') || '<li class="empty">No deposits waiting.</li>');
 
-    html('#deliveryList', s.deliveries.map((d) => row('delivery', d.id, 'truck', `${d.code} • ${d.destination}`, `${num(d.liters)} L • ${d.date}`, `<span class="pill ${DELIVERY[d.status][1]}">${DELIVERY[d.status][0]}</span>`)).join('') || '<li class="empty">No open deliveries.</li>');
+    html('#deliveryList', s.deliveries.map((d) => row('delivery', d.id, 'truck', `${d.code} • ${d.route}`, `${num(d.liters)} L • ${d.date}`, `<span class="pill ${DELIVERY[d.status][1]}">${DELIVERY[d.status][0]}</span>`)).join('') || '<li class="empty">No open deliveries.</li>');
   }
 
   async function act(body) {
@@ -57,8 +58,8 @@
     await refresh();
   }
 
-  const form = (title, content, button, submit, extra = '') => openModal(`<h2 id="modalTitle">${esc(title)}</h2><form novalidate>${content}
-    <p class="error" role="alert" hidden></p><div class="actions"><button type="button" class="btn soft" data-close>Close</button>${extra}${button ? `<button type="submit" class="btn">${esc(button)}</button>` : ''}</div></form>`, { submit });
+  const form = (title, content, button, submit, extra = '', cancel = 'Close') => openModal(`<h2 id="modalTitle">${esc(title)}</h2><form novalidate>${content}
+    <p class="error" role="alert" hidden></p><div class="actions"><button type="button" class="btn soft" data-close>${esc(cancel)}</button>${extra}${button ? `<button type="submit" class="btn">${esc(button)}</button>` : ''}</div></form>`, { submit });
   const field = (label, attrs) => `<label>${label}<input ${attrs}></label>`;
 
   const windows = {
@@ -96,22 +97,52 @@
     },
     batch(id) {
       const b = batch(id);
-      const info = summary([['Stage', state.stages[b.stage]], ['Volume', `${num(b.liters)} L`], ['FFA result', b.ffa_pct === null ? 'Not entered' : `${num(b.ffa_pct, 2)} %`], ['Last update', stamp(b.updated_at)]]);
-      if (needsFfa(b)) return form(b.code, info + field('FFA TITRATION RESULT (%)', 'name="ffa" type="number" step="0.01" min="0" max="100" required'), 'Save result', (v) => act({ action: 'batch_ffa', id: b.id, ffa: v.ffa }));
-      form(b.code, info, b.stage < released() ? `Move to ${state.stages[b.stage + 1]}` : null, () => act({ action: 'batch_advance', id: b.id, stage: b.stage }));
+      const info = summary([['Stage', state.stages[b.stage]], ['Volume', `${num(b.liters)} L`], ['Last update', stamp(b.updated_at)]]);
+      form(b.code, info + (b.stage === released() - 1 && !state.can_release ? '<p class="muted">The Admin gives final approval before release.</p>' : ''), b.stage < released() && !(b.stage === released() - 1 && !state.can_release) ? `Move to ${state.stages[b.stage + 1]}` : null, () => act({ action: 'batch_advance', id: b.id, stage: b.stage }));
     },
     stage(i) {
       const list = state.batches.filter((b) => b.stage === Number(i));
-      openModal(`<h2 id="modalTitle">${esc(state.stages[i])}</h2><ul class="rows">${list.map((b) => row('batch', b.id, 'flask', b.code, `${num(b.liters)} L${needsFfa(b) ? ' • needs FFA result' : ''}`)).join('') || '<li class="empty">No batches in this stage.</li>'}</ul><div class="actions"><button type="button" class="btn soft" data-close>Close</button></div>`);
+      openModal(`<h2 id="modalTitle">${esc(state.stages[i])}</h2><ul class="rows">${list.map((b) => row('batch', b.id, 'flask', b.code, `${num(b.liters)} L`)).join('') || '<li class="empty">No batches in this stage.</li>'}</ul><div class="actions"><button type="button" class="btn soft" data-close>Close</button></div>`);
     },
-    'batch-new'() { form('New batch', field('FEEDSTOCK VOLUME (LITERS)', 'name="liters" type="number" step="0.1" min="1" required'), 'Create batch', (v) => act({ action: 'batch_new', liters: v.liters })); },
+    'batch-new'() {
+      const pickups = state.pickups || [];
+      if (!pickups.length) { form('New batch', '<p class="muted">No collected pickup has oil left to put in a batch. Log a pickup first.</p>', null, () => {}); return; }
+      const left = (p) => `${num(p.remaining)} L left`;
+      const row = (i) => `<div class="source-row"><label>${i === 0 ? 'LINKED PICKUP *' : 'ANOTHER PICKUP'}<select name="pickup${i}">${i === 0 ? '' : '<option value="">None</option>'}${
+        pickups.map((p) => `<option value="${p.id}">${esc(p.code)} • ${esc(p.bin_code)} • ${left(p)}</option>`).join('')}</select></label>
+        <label>LITERS TAKEN<input name="liters${i}" type="number" step="0.01" min="0.01" inputmode="decimal"></label></div>`;
+      form('New batch', `<div class="form-grid">
+          <label>BATCH ID<input value="${esc(state.next_batch_code)}" disabled></label>
+          <label>DATE CONVERTED *<input name="date" type="date" max="${esc(state.today)}" value="${esc(state.today)}" required></label>
+          <div class="full" id="pickupRows">${row(0)}</div>
+          <button type="button" class="link-btn full" id="addPickup">+ Add another pickup</button>
+          <label class="full">STARTING UCO (LITERS)<input id="startUco" disabled placeholder="Total of the pickups above"></label>
+        </div>`, 'Create batch', (v) => {
+          const sources = [];
+          for (let i = 0; i < 10; i++) if (v[`pickup${i}`]) sources.push({ pickup_id: Number(v[`pickup${i}`]), liters: v[`liters${i}`] });
+          return act({ action: 'batch_new', date: v.date, sources });
+        }, '', 'Cancel');
+      let n = 1;
+      const rows = () => [...Array(n).keys()];
+      const byId = (id) => pickups.find((p) => String(p.id) === String(id));
+      const total = () => rows().reduce((s, i) => s + (Number($(`input[name=liters${i}]`).value) || 0), 0);
+      const refresh = () => { $('#startUco').value = total() ? `${Math.round(total() * 100) / 100}` : ''; };
+      // choosing a pickup fills in all of its remaining oil; the operator can lower it
+      const pick = (i) => {
+        const p = byId($(`select[name=pickup${i}]`).value), box = $(`input[name=liters${i}]`);
+        box.max = p ? p.remaining : ''; box.value = p ? p.remaining : ''; box.disabled = !p; refresh();
+      };
+      const wire = (i) => { $(`select[name=pickup${i}]`).addEventListener('change', () => pick(i)); $(`input[name=liters${i}]`).addEventListener('input', refresh); pick(i); };
+      wire(0);
+      $('#addPickup').addEventListener('click', () => {
+        if (n >= 10) return;
+        $('#pickupRows').insertAdjacentHTML('beforeend', row(n)); wire(n++);
+        if (n >= 10) $('#addPickup').hidden = true;
+      });
+    },
     delivery(id) {
       const d = state.deliveries.find((x) => x.id === Number(id));
-      form(d.code, summary([['Destination', d.destination], ['Volume', `${num(d.liters)} L`], ['Date', d.date], ['Status', DELIVERY[d.status][0]]]), DELIVERY[d.status][2], () => act({ action: 'delivery_advance', id: d.id, status: d.status }));
-    },
-    'delivery-new'() {
-      form('New delivery', field('DESTINATION', 'name="destination" maxlength="100" required') + field('VOLUME (LITERS)', 'name="liters" type="number" step="0.1" min="1" required') + field('DATE', `name="date" type="date" min="${state.today}" value="${state.today}"`),
-        'Schedule', (v) => act({ action: 'delivery_new', ...v }));
+      form(d.code, summary([['Route', d.route], ['Volume', `${num(d.liters)} L`], ['Date', d.date], ['Status', DELIVERY[d.status][0]]]), (d.status === 'in_transit' ? 'Record recipient confirmation' : DELIVERY[d.status][2]), () => act({ action: 'delivery_advance', id: d.id, status: d.status }));
     },
   };
 

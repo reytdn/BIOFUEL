@@ -74,10 +74,10 @@ SELECT a.credential_id                         AS donor_id,
   FROM donor_accounts a
   JOIN affiliation f      ON f.affiliation_id = a.affiliation_id
   JOIN user_credentials u ON u.credential_id = a.credential_id
-  LEFT JOIN (SELECT donor_id,
-                    SUM(delta) AS balance,
-                    SUM(CASE WHEN delta > 0 AND reference NOT LIKE 'REF-%' THEN delta ELSE 0 END) AS earned
-               FROM point_ledger GROUP BY donor_id) b ON b.donor_id = a.credential_id
+  LEFT JOIN (SELECT p.donor_id,
+                    SUM(p.delta) AS balance,
+                    SUM(CASE WHEN p.delta > 0 AND t.counts_as_earned = 1 THEN p.delta ELSE 0 END) AS earned
+               FROM point_ledger p JOIN ledger_entry_type t ON t.type_id = p.type_id GROUP BY p.donor_id) b ON b.donor_id = a.credential_id
   LEFT JOIN (SELECT dd.donor_id, SUM(x.deposit_volume) AS liters, COUNT(*) AS deposits
                FROM donor_deposit dd JOIN deposit x ON x.deposit_id = dd.deposit_id
               WHERE dd.status = 'verified' GROUP BY dd.donor_id) d ON d.donor_id = a.credential_id;

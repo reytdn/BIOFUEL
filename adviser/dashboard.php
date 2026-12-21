@@ -8,7 +8,7 @@ $shellActive = 'dashboard';
 
 // First paint comes from the same function as the polled endpoint, so the page is never blank while it loads.
 try {
-    $initial = adviser_dashboard('category', 30);
+    $initial = adviser_dashboard('category', 30, $adviser['id']);
 } catch (Throwable $e) {
     error_log('[BioLoop] ' . $e->getMessage());
     $initial = null;
@@ -26,6 +26,7 @@ try {
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Azeret+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../assets/css/admin-base.css">
+  <link rel="stylesheet" href="../assets/css/adviser-base.css">
   <link rel="stylesheet" href="../assets/css/adviser-dashboard.css">
 </head>
 <body>
@@ -52,7 +53,7 @@ try {
         <div class="stat"><span class="stat-label">Passed Tests</span><strong class="stat-value mono" id="sPassed">0</strong></div>
         <div class="stat"><span class="stat-label">Failed Tests</span><strong class="stat-value mono" id="sFailed">0</strong></div>
         <div class="stat-actions">
-          <button class="btn-dark" type="button" data-todo>See Test Records</button>
+          <a class="btn-dark" href="testing-records.php">See Test Records</a>
           <button class="btn-dark" type="button" data-todo>See Batch History</button>
         </div>
       </div>
@@ -72,7 +73,7 @@ try {
             </tbody>
           </table>
         </div>
-        <p class="table-note">Batches with all 11 tests recorded and none failing can be released.</p>
+        <p class="table-note">Batches with all <?= (int) BATCH_REQUIRED_TESTS ?> tests recorded and none failing can be released.</p>
       </section>
     </div>
 
@@ -82,7 +83,7 @@ try {
         <section class="card list-card" aria-labelledby="failTitle">
           <h2 class="list-title" id="failTitle">Recently Failed Tests</h2>
           <ul class="list" id="failList"><li class="list-empty">No failed tests.</li></ul>
-          <p class="list-foot"><button class="text-link" type="button" data-todo>View all testing records</button></p>
+          <p class="list-foot"><a class="text-link" href="testing-records.php">View all testing records</a></p>
         </section>
 
         <section class="card list-card" aria-labelledby="actTitle">

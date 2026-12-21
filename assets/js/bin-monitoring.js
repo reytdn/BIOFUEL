@@ -5,10 +5,6 @@
   /* ================= Settings ================= */
   const API_BASE = '../api/';
 
-  // Pickup requests stay local until the map/location work is done.
-  // To go live: set this to true AND PICKUP_WRITES_ENABLED to true in config/config.php.
-  const PICKUP_SUBMIT_ENABLED = false;
-
   const TEMP_LOW_C = 15;
   const TEMP_HIGH_C = 40;
   const MAP_ZOOM = 16;
@@ -333,20 +329,12 @@
       return;
     }
 
-    // Writes are off for now: log the payload so you can inspect it, then stop.
-    if (!PICKUP_SUBMIT_ENABLED) {
-      console.info('[BioLoop] Pickup request (NOT sent):', payload);
-      closePickup();
-      toast('Pickup request not saved yet. Database writes are switched off.');
-      return;
-    }
-
     const btn = $('#pickupConfirm');
     btn.disabled = true;
     try {
       const res = await api('pickup_request.php', { method: 'POST', body: payload });
       closePickup();
-      toast(`Pickup #${res.pickup_id} requested.`);
+      toast(`${res.pickup_code} requested.`);
     } catch (e) {
       err.textContent = e.message;
       err.hidden = false;

@@ -14,6 +14,7 @@ function fill_percent(float $volume, float $capacity): int
 }
 
 /**
+ * maintenance    -> Maintenance (an operator took the bin out of service)
  * offline        -> Offline (the fill reading is stale, so it doesn't matter)
  * online, >= 80% -> Near capacity   (threshold: BIN_NEAR_CAPACITY_PCT in config.php)
  * online, below  -> Optimal
@@ -22,6 +23,9 @@ function fill_percent(float $volume, float $capacity): int
  */
 function bin_health(string $status, int $fillPct): array
 {
+    if ($status === 'maintenance') {
+        return ['key' => 'maintenance', 'label' => 'Maintenance'];
+    }
     if ($status !== 'online') {
         return ['key' => 'offline', 'label' => 'Offline'];
     }

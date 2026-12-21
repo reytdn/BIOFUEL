@@ -197,6 +197,13 @@ dt { font-size: 12px; font-weight: 700; letter-spacing: .08em; color: var(--mute
 .summary div { display: flex; justify-content: space-between; gap: 16px; padding: 6px 0; } .summary dt { font-size: 14px; letter-spacing: 0; font-weight: 500; } .summary dd { font-weight: 700; text-align: right; }
 .code { border: 2px dashed #badfc7; background: #f4f9f6; border-radius: 16px; padding: 16px; font-size: 24px; font-weight: 800; letter-spacing: .1em; color: var(--green); text-align: center; }
 .dialog input, .dialog select { width: 100%; }
+.dialog:has(.form-grid) { max-width: 640px; }
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 16px; align-items: start; }
+.form-grid .pickups { display: grid; gap: 10px; }
+.dialog input:disabled { background: #f3f6f4; color: var(--muted, #6b7a72); }
+.link-btn { align-self: flex-start; margin-top: -2px; padding: 4px 0; border: 0; background: none; color: var(--green); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.link-btn:hover { text-decoration: underline; }
+@media (max-width: 560px) { .form-grid { grid-template-columns: 1fr; } }
 .actions { display: flex; gap: 12px; margin-top: 6px; } .actions .btn { flex: 1; }
 .toast { position: fixed; left: 50%; bottom: 24px; z-index: 60; transform: translate(-50%, 20px); max-width: calc(100% - 32px); padding: 12px 20px; border-radius: 99px; background: var(--ink); color: #fff; font-weight: 600; opacity: 0; pointer-events: none; transition: .25s; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
@@ -211,3 +218,10 @@ dt { font-size: 12px; font-weight: 700; letter-spacing: .08em; color: var(--mute
 .cand input { accent-color: var(--green); width: 18px; height: 18px; flex: none; }
 .cand b { display: block; }
 .cand small { display: block; color: var(--muted); font-size: 12px; }
+.form-grid .full { grid-column: 1 / -1; }
+.source-row { display: grid; grid-template-columns: 1fr 140px; gap: 10px 16px; margin-bottom: 10px; align-items: end; }
+.source-row:last-child { margin-bottom: 0; }
+@media (max-width: 560px) { .source-row { grid-template-columns: 1fr; } }
+.pill.muted { background: #eceeed; color: #6b726d; }
+.row-actions { display: flex; justify-content: flex-end; }
+.row-actions .btn { white-space: nowrap; }

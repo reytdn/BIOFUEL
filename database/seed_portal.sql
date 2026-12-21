@@ -1,10 +1,12 @@
 -- BioLoop - sample accounts and activity for the donor and operator portals (development only).
--- Run LAST, once, on a fresh database (after seed_admin.sql and seed.sql). Delete these accounts before real use.
+-- Run once, on a fresh database, after seed_admin.sql and seed.sql (then run seed_testing.sql). Delete these accounts before real use.
 --
 --   Donor    : donor@bioloop.test     affiliation Restaurant A   password Donor-Loop-2026
 --   Donor    : donor2@bioloop.test    affiliation Restaurant B   password Donor-Loop-2026
 --   Donor    : donor3@bioloop.test    affiliation NU Canteen     password Donor-Loop-2026
 --   Operator : operator@bioloop.test  (no affiliation field)     password Operator-Loop-2026
+--   Operator : operator2@bioloop.test (Carlo Ramos)               password Operator-Loop-2026
+--   Operator : operator3@bioloop.test (Joy Villanueva)            password Operator-Loop-2026
 --
 -- The sample history shows the whole flow: sensor detections (deposit) matched to donors' QR scans
 -- (donor_deposit), points in the ledger, and one scan still waiting for an operator.
@@ -13,9 +15,10 @@ SET NAMES utf8mb4;
 USE bioloop;
 
 SET @yy = DATE_FORMAT(CURDATE(), '%y');
+SET @t_dep = (SELECT type_id FROM ledger_entry_type WHERE type_name = 'deposit');
 
 INSERT INTO code_counters (counter_key, year_code, last_number) VALUES
-('DON', @yy, 3), ('OPR', @yy, 1), ('DEP', @yy, 8), ('UCO', @yy, 3), ('DEL', @yy, 1), ('PU', @yy, 1)
+('DON', @yy, 3), ('OPR', @yy, 3), ('DEP', @yy, 8), ('UCO', @yy, 3), ('DEL', @yy, 0), ('PU', @yy, 1)
 ON DUPLICATE KEY UPDATE last_number = GREATEST(last_number, VALUES(last_number));
 
 INSERT INTO user_credentials (email, password_hash, access_level)
@@ -42,51 +45,61 @@ SET @op = LAST_INSERT_ID();
 INSERT INTO operator_accounts (credential_id, account_code, first_name, last_name, affiliation_id)
 VALUES (@op, CONCAT('OPR-OP', @yy, '001'), 'Oliver', 'Perez', (SELECT affiliation_id FROM affiliation WHERE access_level = 'operator' AND affiliation_name = 'Operator'));
 
+INSERT INTO user_credentials (email, password_hash, access_level)
+VALUES ('operator2@bioloop.test', '$2y$10$XE2n5SECqIkHM4OeKw4db.GCmhLCgJfWz4q741IX1pxYb.Hw0DPGm', 'operator');
+INSERT INTO operator_accounts (credential_id, account_code, first_name, last_name, affiliation_id)
+VALUES (LAST_INSERT_ID(), CONCAT('OPR-CR', @yy, '002'), 'Carlo', 'Ramos', (SELECT affiliation_id FROM affiliation WHERE access_level = 'operator' AND affiliation_name = 'Operator'));
+
+INSERT INTO user_credentials (email, password_hash, access_level)
+VALUES ('operator3@bioloop.test', '$2y$10$OV6H6Kwt5j9OLdWJ5SNH8OS8o6zyxlnAz7.vS/F0ka630PuJ9k8S.', 'operator');
+INSERT INTO operator_accounts (credential_id, account_code, first_name, last_name, affiliation_id)
+VALUES (LAST_INSERT_ID(), CONCAT('OPR-JV', @yy, '003'), 'Joy', 'Villanueva', (SELECT affiliation_id FROM affiliation WHERE access_level = 'operator' AND affiliation_name = 'Operator'));
+
 SET @b1 = (SELECT bin_id FROM bin WHERE bin_code = 'BIN-001');
 SET @b3 = (SELECT bin_id FROM bin WHERE bin_code = 'BIN-003');
 
 -- Verified deposits: the sensor detected the volume, the donor's scan was matched to it by the operator.
-INSERT INTO deposit (bin_id, donor_id, deposit_volume, deposited_at) VALUES (@b1, @don1, 5.7, NOW() - INTERVAL 24 DAY);
+INSERT INTO deposit (bin_id, deposit_volume, deposited_at) VALUES (@b1, 5.7, NOW() - INTERVAL 24 DAY);
 SET @dep = LAST_INSERT_ID();
-INSERT INTO donor_deposit (entry_code, donor_id, bin_id, scanned_at, status, deposit_id, points, reviewed_at, reviewed_by)
-VALUES (CONCAT('DEP-', @yy, '-000001'), @don1, @b1, NOW() - INTERVAL 24 DAY - INTERVAL 2 MINUTE, 'verified', @dep, 57, NOW() - INTERVAL 24 DAY, @op);
-INSERT INTO point_ledger (donor_id, delta, reason, reference, created_at) VALUES (@don1, 57, 'Deposit verified', CONCAT('DEP-', @yy, '-000001'), NOW() - INTERVAL 24 DAY);
+INSERT INTO donor_deposit (entry_code, donor_id, bin_id, scanned_at, status, deposit_id, reviewed_at, reviewed_by)
+VALUES (CONCAT('DEP-', @yy, '-000001'), @don1, @b1, NOW() - INTERVAL 24 DAY - INTERVAL 2 MINUTE, 'verified', @dep, NOW() - INTERVAL 24 DAY, @op);
+INSERT INTO point_ledger (donor_id, type_id, delta, reason, reference, created_at) VALUES (@don1, @t_dep, 57, 'Deposit verified', CONCAT('DEP-', @yy, '-000001'), NOW() - INTERVAL 24 DAY);
 
-INSERT INTO deposit (bin_id, donor_id, deposit_volume, deposited_at) VALUES (@b1, @don2, 8.4, NOW() - INTERVAL 20 DAY);
+INSERT INTO deposit (bin_id, deposit_volume, deposited_at) VALUES (@b1, 8.4, NOW() - INTERVAL 20 DAY);
 SET @dep = LAST_INSERT_ID();
-INSERT INTO donor_deposit (entry_code, donor_id, bin_id, scanned_at, status, deposit_id, points, reviewed_at, reviewed_by)
-VALUES (CONCAT('DEP-', @yy, '-000002'), @don2, @b1, NOW() - INTERVAL 20 DAY - INTERVAL 2 MINUTE, 'verified', @dep, 84, NOW() - INTERVAL 20 DAY, @op);
-INSERT INTO point_ledger (donor_id, delta, reason, reference, created_at) VALUES (@don2, 84, 'Deposit verified', CONCAT('DEP-', @yy, '-000002'), NOW() - INTERVAL 20 DAY);
+INSERT INTO donor_deposit (entry_code, donor_id, bin_id, scanned_at, status, deposit_id, reviewed_at, reviewed_by)
+VALUES (CONCAT('DEP-', @yy, '-000002'), @don2, @b1, NOW() - INTERVAL 20 DAY - INTERVAL 2 MINUTE, 'verified', @dep, NOW() - INTERVAL 20 DAY, @op);
+INSERT INTO point_ledger (donor_id, type_id, delta, reason, reference, created_at) VALUES (@don2, @t_dep, 84, 'Deposit verified', CONCAT('DEP-', @yy, '-000002'), NOW() - INTERVAL 20 DAY);
 
-INSERT INTO deposit (bin_id, donor_id, deposit_volume, deposited_at) VALUES (@b1, @don1, 4.1, NOW() - INTERVAL 14 DAY);
+INSERT INTO deposit (bin_id, deposit_volume, deposited_at) VALUES (@b1, 4.1, NOW() - INTERVAL 14 DAY);
 SET @dep = LAST_INSERT_ID();
-INSERT INTO donor_deposit (entry_code, donor_id, bin_id, scanned_at, status, deposit_id, points, reviewed_at, reviewed_by)
-VALUES (CONCAT('DEP-', @yy, '-000003'), @don1, @b1, NOW() - INTERVAL 14 DAY - INTERVAL 2 MINUTE, 'verified', @dep, 41, NOW() - INTERVAL 14 DAY, @op);
-INSERT INTO point_ledger (donor_id, delta, reason, reference, created_at) VALUES (@don1, 41, 'Deposit verified', CONCAT('DEP-', @yy, '-000003'), NOW() - INTERVAL 14 DAY);
+INSERT INTO donor_deposit (entry_code, donor_id, bin_id, scanned_at, status, deposit_id, reviewed_at, reviewed_by)
+VALUES (CONCAT('DEP-', @yy, '-000003'), @don1, @b1, NOW() - INTERVAL 14 DAY - INTERVAL 2 MINUTE, 'verified', @dep, NOW() - INTERVAL 14 DAY, @op);
+INSERT INTO point_ledger (donor_id, type_id, delta, reason, reference, created_at) VALUES (@don1, @t_dep, 41, 'Deposit verified', CONCAT('DEP-', @yy, '-000003'), NOW() - INTERVAL 14 DAY);
 
-INSERT INTO deposit (bin_id, donor_id, deposit_volume, deposited_at) VALUES (@b3, @don3, 6.2, NOW() - INTERVAL 9 DAY);
+INSERT INTO deposit (bin_id, deposit_volume, deposited_at) VALUES (@b3, 6.2, NOW() - INTERVAL 9 DAY);
 SET @dep = LAST_INSERT_ID();
-INSERT INTO donor_deposit (entry_code, donor_id, bin_id, scanned_at, status, deposit_id, points, reviewed_at, reviewed_by)
-VALUES (CONCAT('DEP-', @yy, '-000004'), @don3, @b3, NOW() - INTERVAL 9 DAY - INTERVAL 2 MINUTE, 'verified', @dep, 62, NOW() - INTERVAL 9 DAY, @op);
-INSERT INTO point_ledger (donor_id, delta, reason, reference, created_at) VALUES (@don3, 62, 'Deposit verified', CONCAT('DEP-', @yy, '-000004'), NOW() - INTERVAL 9 DAY);
+INSERT INTO donor_deposit (entry_code, donor_id, bin_id, scanned_at, status, deposit_id, reviewed_at, reviewed_by)
+VALUES (CONCAT('DEP-', @yy, '-000004'), @don3, @b3, NOW() - INTERVAL 9 DAY - INTERVAL 2 MINUTE, 'verified', @dep, NOW() - INTERVAL 9 DAY, @op);
+INSERT INTO point_ledger (donor_id, type_id, delta, reason, reference, created_at) VALUES (@don3, @t_dep, 62, 'Deposit verified', CONCAT('DEP-', @yy, '-000004'), NOW() - INTERVAL 9 DAY);
 
-INSERT INTO deposit (bin_id, donor_id, deposit_volume, deposited_at) VALUES (@b1, @don1, 4.9, NOW() - INTERVAL 6 DAY);
+INSERT INTO deposit (bin_id, deposit_volume, deposited_at) VALUES (@b1, 4.9, NOW() - INTERVAL 6 DAY);
 SET @dep = LAST_INSERT_ID();
-INSERT INTO donor_deposit (entry_code, donor_id, bin_id, scanned_at, status, deposit_id, points, reviewed_at, reviewed_by)
-VALUES (CONCAT('DEP-', @yy, '-000005'), @don1, @b1, NOW() - INTERVAL 6 DAY - INTERVAL 2 MINUTE, 'verified', @dep, 49, NOW() - INTERVAL 6 DAY, @op);
-INSERT INTO point_ledger (donor_id, delta, reason, reference, created_at) VALUES (@don1, 49, 'Deposit verified', CONCAT('DEP-', @yy, '-000005'), NOW() - INTERVAL 6 DAY);
+INSERT INTO donor_deposit (entry_code, donor_id, bin_id, scanned_at, status, deposit_id, reviewed_at, reviewed_by)
+VALUES (CONCAT('DEP-', @yy, '-000005'), @don1, @b1, NOW() - INTERVAL 6 DAY - INTERVAL 2 MINUTE, 'verified', @dep, NOW() - INTERVAL 6 DAY, @op);
+INSERT INTO point_ledger (donor_id, type_id, delta, reason, reference, created_at) VALUES (@don1, @t_dep, 49, 'Deposit verified', CONCAT('DEP-', @yy, '-000005'), NOW() - INTERVAL 6 DAY);
 
-INSERT INTO deposit (bin_id, donor_id, deposit_volume, deposited_at) VALUES (@b3, @don2, 7.5, NOW() - INTERVAL 3 DAY);
+INSERT INTO deposit (bin_id, deposit_volume, deposited_at) VALUES (@b3, 7.5, NOW() - INTERVAL 3 DAY);
 SET @dep = LAST_INSERT_ID();
-INSERT INTO donor_deposit (entry_code, donor_id, bin_id, scanned_at, status, deposit_id, points, reviewed_at, reviewed_by)
-VALUES (CONCAT('DEP-', @yy, '-000006'), @don2, @b3, NOW() - INTERVAL 3 DAY - INTERVAL 2 MINUTE, 'verified', @dep, 75, NOW() - INTERVAL 3 DAY, @op);
-INSERT INTO point_ledger (donor_id, delta, reason, reference, created_at) VALUES (@don2, 75, 'Deposit verified', CONCAT('DEP-', @yy, '-000006'), NOW() - INTERVAL 3 DAY);
+INSERT INTO donor_deposit (entry_code, donor_id, bin_id, scanned_at, status, deposit_id, reviewed_at, reviewed_by)
+VALUES (CONCAT('DEP-', @yy, '-000006'), @don2, @b3, NOW() - INTERVAL 3 DAY - INTERVAL 2 MINUTE, 'verified', @dep, NOW() - INTERVAL 3 DAY, @op);
+INSERT INTO point_ledger (donor_id, type_id, delta, reason, reference, created_at) VALUES (@don2, @t_dep, 75, 'Deposit verified', CONCAT('DEP-', @yy, '-000006'), NOW() - INTERVAL 3 DAY);
 
-INSERT INTO deposit (bin_id, donor_id, deposit_volume, deposited_at) VALUES (@b1, @don1, 13.2, NOW() - INTERVAL 1 DAY);
+INSERT INTO deposit (bin_id, deposit_volume, deposited_at) VALUES (@b1, 13.2, NOW() - INTERVAL 1 DAY);
 SET @dep = LAST_INSERT_ID();
-INSERT INTO donor_deposit (entry_code, donor_id, bin_id, scanned_at, status, deposit_id, points, reviewed_at, reviewed_by)
-VALUES (CONCAT('DEP-', @yy, '-000007'), @don1, @b1, NOW() - INTERVAL 1 DAY - INTERVAL 2 MINUTE, 'verified', @dep, 132, NOW() - INTERVAL 1 DAY, @op);
-INSERT INTO point_ledger (donor_id, delta, reason, reference, created_at) VALUES (@don1, 132, 'Deposit verified', CONCAT('DEP-', @yy, '-000007'), NOW() - INTERVAL 1 DAY);
+INSERT INTO donor_deposit (entry_code, donor_id, bin_id, scanned_at, status, deposit_id, reviewed_at, reviewed_by)
+VALUES (CONCAT('DEP-', @yy, '-000007'), @don1, @b1, NOW() - INTERVAL 1 DAY - INTERVAL 2 MINUTE, 'verified', @dep, NOW() - INTERVAL 1 DAY, @op);
+INSERT INTO point_ledger (donor_id, type_id, delta, reason, reference, created_at) VALUES (@don1, @t_dep, 132, 'Deposit verified', CONCAT('DEP-', @yy, '-000007'), NOW() - INTERVAL 1 DAY);
 
 -- One scan still waiting (20 minutes ago). Two detections at BIN-001 could match it: the operator picks the right one.
 INSERT INTO deposit (bin_id, deposit_volume, deposited_at) VALUES (@b1, 4.80, NOW() - INTERVAL 45 MINUTE);
@@ -98,13 +111,13 @@ INSERT INTO notification (donor_id, kind, title, body, created_at) VALUES
 (@don1, 'points',   '+132 BioPoints credited', CONCAT('Your deposit DEP-', @yy, '-000007 (13.2 L) was verified.'), NOW() - INTERVAL 1 DAY),
 (@don1, 'deposits', 'Scan recorded',           CONCAT('DEP-', @yy, '-000008 at BIN-001 is waiting for verification.'), NOW() - INTERVAL 20 MINUTE);
 
-INSERT INTO batch (batch_code, liters, stage, ffa_pct, created_by, created_at, updated_at) VALUES
-(CONCAT('UCO-', @yy, '-0001'), 60.00, 0, 1.90, @op, NOW() - INTERVAL 6 DAY, NOW()),
-(CONCAT('UCO-', @yy, '-0002'), 55.00, 0, NULL, @op, NOW() - INTERVAL 2 DAY, NOW()),
-(CONCAT('UCO-', @yy, '-0003'), 40.00, 0, NULL, @op, NOW(), NOW());
+-- Three sample batches, all still at Intake (stage 0). Their pickups come from seed_operator.sql and their lab results from seed_testing.sql.
+INSERT INTO batch (batch_code, liters, stage, created_by, created_at, updated_at) VALUES
+(CONCAT('UCO-', @yy, '-0001'), 60.00, 0, @op, NOW() - INTERVAL 4 DAY, NOW() - INTERVAL 4 DAY),
+(CONCAT('UCO-', @yy, '-0002'), 55.00, 0, @op, NOW() - INTERVAL 2 DAY, NOW() - INTERVAL 2 DAY),
+(CONCAT('UCO-', @yy, '-0003'), 40.00, 0, @op, NOW() - INTERVAL 2 HOUR, NOW() - INTERVAL 2 HOUR);
 
-INSERT INTO delivery_order (delivery_code, destination, liters, status, scheduled_date, created_by) VALUES
-(CONCAT('DEL-', @yy, '-0001'), 'Talisay Bio Refinery Drop', 55.00, 'in_transit', CURDATE(), @op);
+-- No sample delivery order: a delivery needs a Released batch, and all three sample batches are at Intake.
 
 -- A collection an operator logged: the bin was emptied five days ago.
 INSERT INTO pickup_request (pickup_code, pickup_bin_id, pickup_requester_id, pickup_status, pickup_load_volume,

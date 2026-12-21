@@ -290,8 +290,8 @@ function update_claim(int $adminId, int $claimId, string $status): string
             return $c['claim_code'] . ' marked as claimed.';
         }
 
-        $pdo->prepare('INSERT INTO point_ledger (donor_id, delta, reason, reference, created_at) VALUES (?, ?, ?, ?, ?)')
-            ->execute([$c['donor_id'], (int) $c['cost'], 'Refund: ' . $c['reward_name'], REFUND_PREFIX . $c['claim_code'], now_sql()]);
+        $pdo->prepare('INSERT INTO point_ledger (donor_id, type_id, delta, reason, reference, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+            ->execute([$c['donor_id'], ledger_type('refund'), (int) $c['cost'], 'Refund: ' . $c['reward_name'], REFUND_PREFIX . $c['claim_code'], now_sql()]);
         $pdo->prepare('UPDATE reward SET stock = stock + 1 WHERE reward_id = ? AND stock IS NOT NULL')->execute([(int) $c['reward_id']]);
         notify_donor($c['donor_id'], 'rewards', 'Redemption cancelled', sprintf('%s (%s) was cancelled. %d BioPoints were returned.', $c['reward_name'], $c['claim_code'], $c['cost']));
         return $c['claim_code'] . ' cancelled. ' . $c['cost'] . ' points returned to the donor.';
@@ -320,8 +320,8 @@ function adjust_points(int $adminId, int $donorId, int $delta, string $reason): 
             throw new ApiError(sprintf('That would take the balance below zero (current balance %d).', $balance), 409);
         }
         $ref = ADJUST_PREFIX . strtoupper(bin2hex(random_bytes(4)));
-        $pdo->prepare('INSERT INTO point_ledger (donor_id, delta, reason, reference, created_at) VALUES (?, ?, ?, ?, ?)')
-            ->execute([$donorId, $delta, 'Admin adjustment: ' . $reason, $ref, now_sql()]);
+        $pdo->prepare('INSERT INTO point_ledger (donor_id, type_id, delta, reason, reference, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+            ->execute([$donorId, ledger_type('adjustment'), $delta, 'Admin adjustment: ' . $reason, $ref, now_sql()]);
         notify_donor(
             $donorId,
             'points',

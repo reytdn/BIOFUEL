@@ -43,12 +43,13 @@ function donor_state(int $donorId): array
     $pdo = db();
 
     $s = $pdo->prepare(
-        'SELECT d.entry_code, b.bin_code, d.status, d.points, d.scanned_at, l.location_name,
+        'SELECT d.entry_code, b.bin_code, d.status, pl.delta AS points, d.scanned_at, l.location_name,
                 x.deposit_volume, x.deposited_at
            FROM donor_deposit d
            JOIN bin b ON b.bin_id = d.bin_id
            JOIN location l ON l.location_id = b.location_id
            LEFT JOIN deposit x ON x.deposit_id = d.deposit_id
+           LEFT JOIN point_ledger pl ON pl.reference = d.entry_code AND pl.donor_id = d.donor_id
           WHERE d.donor_id = ?
           ORDER BY d.scanned_at DESC, d.entry_id DESC'
     );
@@ -67,14 +68,15 @@ function donor_state(int $donorId): array
     $verified = array_values(array_filter($deposits, fn ($d) => $d['status'] === 'verified'));
 
     $s = $pdo->prepare(
-        'SELECT ledger_id, delta, reason, reference, created_at FROM point_ledger
-          WHERE donor_id = ? ORDER BY created_at DESC, ledger_id DESC'
+        'SELECT p.ledger_id, p.delta, p.reason, p.reference, p.created_at, t.counts_as_earned FROM point_ledger p
+           JOIN ledger_entry_type t ON t.type_id = p.type_id
+          WHERE p.donor_id = ? ORDER BY p.created_at DESC, p.ledger_id DESC'
     );
     $s->execute([$donorId]);
     $ledger = $s->fetchAll();
     $balance = array_sum(array_map(fn ($r) => (int) $r['delta'], $ledger));
     // Refunds (cancelled redemptions) give points back but are not "earned", so they don't count toward the tier.
-    $earned  = array_sum(array_map(fn ($r) => str_starts_with((string) $r['reference'], REFUND_PREFIX) ? 0 : max(0, (int) $r['delta']), $ledger));
+    $earned  = array_sum(array_map(fn ($r) => (int) $r['counts_as_earned'] ? max(0, (int) $r['delta']) : 0, $ledger));
 
     $s = $pdo->prepare(
         'SELECT notification_id, kind, title, body, created_at, read_at FROM notification
@@ -123,7 +125,7 @@ function donor_state(int $donorId): array
            FROM point_ledger p
            JOIN donor_accounts a ON a.credential_id = p.donor_id
            JOIN affiliation f ON f.affiliation_id = a.affiliation_id
-          WHERE p.delta > 0 AND p.reference NOT LIKE \'REF-%\' AND p.created_at >= ?
+          WHERE p.' . EARNED_SQL . ' AND p.created_at >= ?
           GROUP BY p.donor_id, f.affiliation_name
           ORDER BY pts DESC, p.donor_id'
     );
@@ -268,8 +270,8 @@ function redeem_reward(int $donorId, int $rewardId): array
         }
 
         $code = 'BL-' . strtoupper(bin2hex(random_bytes(4)));
-        $pdo->prepare('INSERT INTO point_ledger (donor_id, delta, reason, reference, created_at) VALUES (?, ?, ?, ?, ?)')
-            ->execute([$donorId, -$cost, 'Redeemed ' . $reward['reward_name'], $code, now_sql()]);
+        $pdo->prepare('INSERT INTO point_ledger (donor_id, type_id, delta, reason, reference, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+            ->execute([$donorId, ledger_type('redemption'), -$cost, 'Redeemed ' . $reward['reward_name'], $code, now_sql()]);
         $pdo->prepare('INSERT INTO reward_claim (claim_code, donor_id, reward_id, reward_name, cost, created_at) VALUES (?, ?, ?, ?, ?, ?)')
             ->execute([$code, $donorId, $rewardId, $reward['reward_name'], $cost, now_sql()]);
         if ($reward['stock'] !== null) {

@@ -34,7 +34,8 @@ CREATE TABLE IF NOT EXISTS bin (
     bin_code             VARCHAR(10)   NOT NULL,                       -- natural key shown in the system, e.g. 'BIN-001'
     location_id          INT UNSIGNED  NOT NULL,
     bin_sensor           VARCHAR(30)   NOT NULL DEFAULT 'ESP32',
-    bin_status           ENUM('online','offline') NOT NULL DEFAULT 'online',
+    bin_status           ENUM('online','offline','maintenance') NOT NULL DEFAULT 'online',
+    bin_marked_full      TINYINT(1)    NOT NULL DEFAULT 0,                   -- an operator flagged the bin as full (Bin Monitoring > Update bin status)
     bin_capacity         DECIMAL(7,2)  NOT NULL DEFAULT 200.00,        -- litres
     bin_current_volume   DECIMAL(7,2)  NOT NULL DEFAULT 0.00,          -- litres (sensor reading)
     bin_current_weight   DECIMAL(8,2)  GENERATED ALWAYS AS (ROUND(bin_current_volume * 0.915, 2)) STORED,
