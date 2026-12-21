@@ -263,8 +263,9 @@ Endpoints: `api/admin/logistics.php` (state, polled), `api/admin/logistics_actio
 and the shared functions in `includes/operator.php`.
 
 ## Not built yet
-- Adviser pages other than the dashboard (Testing Records, Batch History, Reports) and the other admin modules (Testing Records, Analytics, Reports, Accounts and Finances)
-- Operator Testing Records tab
+- Adviser pages other than the Dashboard and Testing Records: Batch History and Reports (their nav entries and the "See Batch History" button are placeholders)
+- Admin modules still to build: Testing Records, Analytics, Reports, Accounts and Finances
+- Pickup requests can be rescheduled, cancelled and marked en route, but there is no automatic "missed" handling: an open pickup past its planned time is just shown as Late until someone acts on it
 - SMS alerts: the preference is saved but nothing is sent
 - Predicted feedstock parameters are placeholders (`includes/predictions.php`)
 - No admin 2-step code, no "Keep me signed in", no phone or address fields on accounts, no email sending
