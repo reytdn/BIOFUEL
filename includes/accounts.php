@@ -87,12 +87,24 @@ function affiliation_belongs_to(int $affiliationId, string $level): bool
     return (bool) $stmt->fetchColumn();
 }
 
+/** The "Individual" donor affiliation (added by migrate_signup_verify.sql). */
+function individual_affiliation_id(): int
+{
+    return (int) db()->query("SELECT affiliation_id FROM affiliation WHERE access_level = 'donor' AND category = 'individual' AND is_active = 1 LIMIT 1")->fetchColumn();
+}
+
+/** What other screens call a donor: the school / restaurant / stall, or an individual's own name. */
+function donor_label(array $r): string
+{
+    return $r['affiliation_name'] === 'Individual' ? $r['first_name'] . ' ' . $r['last_name'] : $r['affiliation_name'];
+}
+
 /* ---------- Validation ---------- */
 
 /**
  * Cleans and checks the name + affiliation fields.
  * Returns [cleanedPerson, errorMessage]; errorMessage is null when everything is fine.
- * Input keys: first_name, middle_name, last_name, suffix, affiliation_id
+ * Input keys: first_name, middle_name, last_name, suffix, affiliation_id, contact_number (individual donors only)
  */
 function validate_person(array $in, string $level): array
 {
@@ -119,6 +131,14 @@ function validate_person(array $in, string $level): array
     if (!affiliation_belongs_to($affId, $level)) {
         return [[], 'Choose your affiliation.'];
     }
+    $contact = null;
+    if ($level === 'donor' && $affId === individual_affiliation_id()) {
+        $contact = normalize_name((string) ($in['contact_number'] ?? ''));
+        $digits  = strlen((string) preg_replace('/\D/', '', $contact));
+        if (!preg_match('/^\+?[0-9 ()-]{7,20}$/', $contact) || $digits < 7 || $digits > 15) {
+            return [[], 'Enter a valid contact number.'];
+        }
+    }
 
     return [[
         'first_name'     => $first,
@@ -126,6 +146,7 @@ function validate_person(array $in, string $level): array
         'last_name'      => $last,
         'suffix'         => $suffix !== '' ? $suffix : null,
         'affiliation_id' => $affId,
+        'contact_number' => $contact,
     ], null];
 }
 
@@ -201,6 +222,9 @@ function create_account(string $level, string $email, string $passwordHash, arra
             $person['suffix'],
             $person['affiliation_id'],
         ]);
+        if ($level === 'donor' && !empty($person['contact_number'])) {
+            $pdo->prepare('UPDATE donor_accounts SET contact_number = ? WHERE credential_id = ?')->execute([$person['contact_number'], $id]);
+        }
 
         if ($own) {
             $pdo->commit();
@@ -219,7 +243,7 @@ function create_account(string $level, string $email, string $passwordHash, arra
 function pending_access_requests(): array
 {
     return db()->query(
-        "SELECT r.request_id, r.access_level, r.email, r.first_name, r.middle_name, r.last_name, r.suffix,
+        "SELECT r.request_id, f.access_level, r.email, r.first_name, r.middle_name, r.last_name, r.suffix,
                 f.affiliation_name, r.created_at
            FROM access_requests r
            JOIN affiliation f ON f.affiliation_id = r.affiliation_id
@@ -235,7 +259,10 @@ function approve_access_request(int $requestId, ?int $reviewedBy = null): string
     $pdo->beginTransaction();
 
     try {
-        $stmt = $pdo->prepare("SELECT * FROM access_requests WHERE request_id = ? AND status = 'pending' FOR UPDATE");
+        $stmt = $pdo->prepare(
+            "SELECT r.*, f.access_level FROM access_requests r JOIN affiliation f ON f.affiliation_id = r.affiliation_id
+              WHERE r.request_id = ? AND r.status = 'pending' FOR UPDATE"
+        );
         $stmt->execute([$requestId]);
         $req = $stmt->fetch();
         if (!$req) {
@@ -248,11 +275,13 @@ function approve_access_request(int $requestId, ?int $reviewedBy = null): string
             'last_name'      => $req['last_name'],
             'suffix'         => $req['suffix'],
             'affiliation_id' => (int) $req['affiliation_id'],
+            'contact_number' => $req['contact_number'],
         ]);
+        $pdo->prepare('UPDATE user_credentials SET needs_code = 1 WHERE credential_id = ?')->execute([$account['id']]);
 
         $pdo->prepare(
             "UPDATE access_requests
-                SET status = 'approved', reviewed_at = NOW(), reviewed_by = ?, granted_credential_id = ?
+                SET status = 'approved', password_hash = '', reviewed_at = NOW(), reviewed_by = ?, granted_credential_id = ?
               WHERE request_id = ?"
         )->execute([$reviewedBy, $account['id'], $requestId]);
 
@@ -279,7 +308,7 @@ function reject_access_request(int $requestId, ?int $reviewedBy = null): bool
     $email = (string) $info->fetchColumn();
 
     $stmt = $pdo->prepare(
-        "UPDATE access_requests SET status = 'rejected', reviewed_at = NOW(), reviewed_by = ?
+        "UPDATE access_requests SET status = 'rejected', password_hash = '', reviewed_at = NOW(), reviewed_by = ?
           WHERE request_id = ? AND status = 'pending'"
     );
     $stmt->execute([$reviewedBy, $requestId]);
@@ -300,8 +329,9 @@ function load_profile(string $level, int $credentialId): ?array
     }
     [$table, $idCol] = ROLE_TABLE[$level];
 
+    $contact = $level === 'donor' ? 'a.contact_number' : 'NULL AS contact_number';
     $stmt = db()->prepare(
-        "SELECT a.account_code, a.first_name, a.middle_name, a.last_name, a.suffix, a.affiliation_id, f.affiliation_name
+        "SELECT a.account_code, a.first_name, a.middle_name, a.last_name, a.suffix, a.affiliation_id, f.affiliation_name, {$contact}
            FROM {$table} a
            JOIN affiliation f ON f.affiliation_id = a.affiliation_id
           WHERE a.{$idCol} = ?"

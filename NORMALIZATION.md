@@ -58,3 +58,46 @@ SELECT COUNT(*) FROM point_ledger p LEFT JOIN ledger_entry_type t ON t.type_id =
 -- the donor's balance and earned points come only from the ledger
 SELECT donor_name, balance, earned, tier FROM v_donor_rewards;
 ```
+
+## Admin Testing Records (`migrate_admin_testing.sql`)
+
+| Problem | Normal form | Fix |
+|---|---|---|
+| `test_record.test_category` depended on the parameter, not on the record | 3NF | `test_parameter(parameter_id, category, parameter_name)` |
+| Parameter and standard names were free text repeated on every record | update anomaly | `parameter_id`, `standard_id` foreign keys |
+| A standard limits many parameters, a parameter is limited by many standards | many-to-many | associative `standard_parameter(standard_id, parameter_id)` |
+| A batch uses many reagents, a reagent is used by many batches | many-to-many | associative `batch_reagent(batch_id, step, reagent_id)` |
+| Lab technician names | repeating text | `lab_tester` |
+
+Not stored because they can be worked out: batch source (from pickups), starting kg (litres x 0.915), conversion %, Released / Pending clearance,
+initial FFA and moisture (the latest feedstock test). `test_record.test_limit`, `limit_unit` and `test_method` stay on the record on purpose:
+a later change in Configuration must not rewrite past results.
+
+## Relationships and associative entities (current schema)
+
+Every many-to-many relationship is resolved by its own table. No direct many-to-many and no list-in-a-column remains.
+
+| Many-to-many | Associative entity | Primary key | Facts about the pair |
+|---|---|---|---|
+| batch - pickup | `batch_source` | `batch_id, pickup_id` | `liters` |
+| batch - stage | `batch_stage_log` | `batch_id, stage_no` | `entered_at`, `entered_by` |
+| delivery order - batch | `delivery_batch` | `delivery_id, batch_id` | `liters` |
+| standard - test parameter | `standard_parameter` | `standard_id, parameter_id` | limit, unit, method |
+| batch processing step - reagent | `batch_reagent` | `batch_id, step, reagent_id` | `amount` |
+| team notification - operator | `team_notification_read` | `notification_id, operator_id` | `read_at` |
+| donor - reward | `reward_claim` | `claim_id` (a donor can claim the same reward again) | cost and name at the time, status |
+| donor - bin | `donor_deposit` | `entry_id` (a donor can use the same bin again) | time, status, matched deposit |
+
+One-to-many links (for example affiliation to accounts, location to bins) are plain foreign keys and need no extra table.
+
+## Sign-up and login tables (`migrate_signup_verify.sql`, `migrate_relations.sql`)
+
+| Item | Normal form | Design |
+|---|---|---|
+| `access_requests.access_level` repeated `affiliation.access_level` | 3NF (transitive dependency) | Column dropped; read through `affiliation_id`. |
+| `reward.updated_by`, `app_setting.updated_by` had no constraint | referential integrity | Foreign keys to `user_credentials`. |
+| Donor type (Individual, School, Restaurant, Stall) | 3NF | `affiliation.category`: a fact about the affiliation, not repeated on each donor. |
+| Contact number | 1NF | `donor_accounts.contact_number`, one value. |
+| Login code | 1:1 with the account | `login_codes`, hash only, removed once used. |
+
+`access_requests` keeps the name and email as typed: it is the history of what was asked, separate from the account created from it.

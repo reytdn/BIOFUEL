@@ -4,10 +4,15 @@
  * Edit the DB_* values to match your local XAMPP / WAMP / Laragon setup.
  */
 
-const DB_HOST    = 'localhost';
-const DB_NAME    = 'bioloop';
-const DB_USER    = 'root';
-const DB_PASS    = '';            // XAMPP default is an empty password
+// Personal settings in config/db.local.php (see db.example.php) win over these XAMPP defaults.
+if (is_file(__DIR__ . '/db.local.php')) {
+    require_once __DIR__ . '/db.local.php';
+}
+defined('DB_HOST') || define('DB_HOST', 'localhost');
+defined('DB_PORT') || define('DB_PORT', 3306);
+defined('DB_NAME') || define('DB_NAME', 'bioloop');
+defined('DB_USER') || define('DB_USER', 'root');
+defined('DB_PASS') || define('DB_PASS', '');          // XAMPP default is an empty password
 const DB_CHARSET = 'utf8mb4';
 
 const APP_TIMEZONE   = 'Asia/Manila';
@@ -36,6 +41,16 @@ const SUFFIX_OPTIONS = ['Jr.', 'Sr.', 'II', 'III', 'IV', 'V'];
 // Shown in the "Need help?" window on the login pages. Leave empty to show "Not set up yet".
 const SUPPORT_EMAIL = '';
 const SUPPORT_PHONE = '';
+
+/* ---------- First-login email code ---------- */
+const LOGIN_CODE_TTL_SECONDS    = 180;  // a code stops working after 3 minutes
+const LOGIN_CODE_RESEND_SECONDS = 60;   // wait before another code can be sent
+const LOGIN_CODE_MAX_ATTEMPTS   = 5;    // wrong codes before a new one is needed
+
+// Email (SMTP) settings live in config/mail.local.php: copy config/mail.example.php.
+if (is_file(__DIR__ . '/mail.local.php')) {
+    require_once __DIR__ . '/mail.local.php';
+}
 
 /* ---------- Bin health ---------- */
 // A bin that is online and at or above this fill level is shown as "Near capacity".

@@ -30,6 +30,11 @@ run_api(function () {
         $in['affiliation_id'] = affiliation_options('operator')[0]['id'] ?? 0;
     }
 
+    if ($level === 'donor') {
+        // Only individuals sign themselves up; schools, restaurants and stalls are added by an admin.
+        $in['affiliation_id'] = individual_affiliation_id();
+    }
+
     $email = strtolower(trim((string) ($in['email'] ?? '')));
     if (!filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 190) {
         json_error('Enter a valid email address.', 422);
@@ -58,10 +63,9 @@ run_api(function () {
     if (!$hasAccount && !$hasPending) {
         $pdo->prepare(
             'INSERT INTO access_requests
-                    (access_level, email, password_hash, first_name, middle_name, last_name, suffix, affiliation_id)
+                    (email, password_hash, first_name, middle_name, last_name, suffix, affiliation_id, contact_number)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
         )->execute([
-            $level,
             $email,
             password_hash((string) $in['password'], PASSWORD_DEFAULT),
             $person['first_name'],
@@ -69,6 +73,7 @@ run_api(function () {
             $person['last_name'],
             $person['suffix'],
             $person['affiliation_id'],
+            $person['contact_number'],
         ]);
     }
 

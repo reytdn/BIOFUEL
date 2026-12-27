@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 /** Admin side of the Donor Reward System: reading the page data and changing rewards, rules, claims and points. */
 
+require_once __DIR__ . '/accounts.php';
 require_once __DIR__ . '/donor.php';   // donor_balance(), notify_donor(), now_sql(); also loads auth, db, helpers
 require_once __DIR__ . '/rewards.php';
 
@@ -55,7 +56,7 @@ function admin_rewards_state(string $range): array
             'rank'     => $i + 1,
             'id'       => (int) $r['donor_id'],      // credential_id: what actions send back
             'code'     => $r['account_code'],        // readable account ID: what people see
-            'name'     => $r['affiliation_name'],
+            'name'     => donor_label($r),
             'person'   => donor_full_name($r),
             'email'    => $r['email'],
             'liters'   => round((float) $r['period_liters'], 2),
@@ -110,7 +111,7 @@ function admin_rewards_state(string $range): array
         'code'       => $r['claim_code'],
         'donor_id'   => (int) $r['donor_id'],
         'donor_code' => $r['account_code'],
-        'donor'      => $r['affiliation_name'],
+        'donor'      => donor_label($r),
         'person'     => donor_full_name($r),
         'reward'     => $r['reward_name'],
         'cost'       => (int) $r['cost'],

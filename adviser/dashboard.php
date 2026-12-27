@@ -73,7 +73,7 @@ try {
             </tbody>
           </table>
         </div>
-        <p class="table-note">Batches with all <?= (int) BATCH_REQUIRED_TESTS ?> tests recorded and none failing can be released.</p>
+        <p class="table-note">Batches with all <?= batch_required_tests() ?> required tests recorded and none failing can be released.</p>
       </section>
     </div>
 

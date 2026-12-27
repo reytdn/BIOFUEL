@@ -30,7 +30,7 @@
 
   /* ---------- Pieces ---------- */
   const failingTag = (n) => (n > 0 ? `<span class="tag tag-fail">${int(n)} fail</span>` : '<span class="tag tag-ok">None</span>');
-  const statusTag = (s) => (s === 'on_hold' ? '<span class="tag tag-hold">On Hold</span>' : '<span class="tag tag-pending">Pending</span>');
+  const statusTag = (s) => (s === 'rejected' ? '<span class="tag tag-fail">Rejected</span>' : s === 'on_hold' ? '<span class="tag tag-hold">On Hold</span>' : '<span class="tag tag-pending">Pending</span>');
   const waiting = (n) => `${int(n)} ${Number(n) === 1 ? 'day' : 'days'}`;
 
   function renderBatches(rows) {

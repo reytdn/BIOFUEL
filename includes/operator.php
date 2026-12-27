@@ -449,6 +449,11 @@ function advance_batch(int $batchId, int $expected, int $operatorId = 0): string
             throw new ApiError('This batch was just updated. Check its stage and try again.', 409);
         }
         $last = count(batch_stages()) - 1;
+        $held = $pdo->prepare('SELECT decision FROM batch_decision WHERE batch_id = ?');
+        $held->execute([$batchId]);
+        if ($why = $held->fetchColumn()) {
+            throw new ApiError($b['batch_code'] . ' is ' . str_replace('_', ' ', $why) . '. The Admin must clear it first.', 409);
+        }
         if ($stage >= $last) {
             throw new ApiError('This batch is already released.', 409);
         }
@@ -559,6 +564,11 @@ function release_batch(int $adminId, int $batchId): string
         $last = count(batch_stages()) - 1;
         if ((int) $b['stage'] !== $last - 1) {
             throw new ApiError($b['batch_code'] . ' is not waiting for release.', 409);
+        }
+        $held = $pdo->prepare('SELECT decision FROM batch_decision WHERE batch_id = ?');
+        $held->execute([$batchId]);
+        if ($why = $held->fetchColumn()) {
+            throw new ApiError($b['batch_code'] . ' is ' . str_replace('_', ' ', $why) . '. Change its clearance in Testing Records first.', 409);
         }
         $pdo->prepare('UPDATE batch SET stage = ?, updated_at = ? WHERE batch_id = ?')->execute([$last, now_sql(), $batchId]);
         log_batch_stage($batchId, $last, $adminId);

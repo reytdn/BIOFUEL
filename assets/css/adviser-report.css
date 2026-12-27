@@ -1,0 +1,82 @@
+/* BioLoop - adviser Reports (builds on adviser-testing.css and adviser-batches.css) */
+
+.rp-pick { display: flex; align-items: center; gap: 10px; }
+.rp-pick label { font-size: 12px; color: var(--muted); }
+.rp-pick .select { height: 38px; min-width: 170px; font-family: var(--font-mono); }
+.rp-pick .btn-outline { display: inline-grid; place-items: center; text-decoration: none; color: inherit; font-size: 13px; min-width: 0; }
+.rp-empty { margin-top: 18px; padding: 54px 24px; text-align: center; color: var(--muted); }
+
+.rp-grid { display: grid; grid-template-columns: minmax(0, 2.3fr) minmax(300px, 1fr); gap: 20px; align-items: start; margin-top: 18px; }
+.rp-main { display: grid; gap: 20px; min-width: 0; }
+
+/* ---------- Header with the profile ---------- */
+.rp-head { padding: 22px 26px 12px; }
+.rp-title { display: flex; align-items: center; gap: 12px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.rp-profile { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 32px; }
+.rp-profile .pf-sec + .pf-sec { border-top: 0; margin-top: 0; }
+.rp-profile .pf-grid { grid-template-columns: 1fr 1fr; }
+
+/* ---------- Test table ---------- */
+.rp-tests { padding: 22px 0 6px; }
+.rp-tests-head { padding: 0 26px 16px; flex-wrap: nowrap; }
+.rp-tests-head h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.chips { display: inline-flex; gap: 6px; }
+.rp-table th:first-child, .rp-table td:first-child { padding-left: 26px; }
+.rp-table th:last-child, .rp-table td:last-child { text-align: center; padding-right: 26px; }
+.rp-table td { height: 44px; }
+.rp-table td.param { white-space: nowrap; }
+.rp-table tr.grp td { height: auto; padding: 8px 26px; background: #eef0ee; color: var(--ink); font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.rp-note { margin: 0; padding: 14px 26px 18px; font-size: 12.5px; color: var(--muted); }
+.remark-link { border: 0; background: none; padding: 2px 4px; font: inherit; font-size: 13px; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.remark-link.none { color: var(--faint); }
+
+/* ---------- Filter pop-over ---------- */
+.filter-wrap { position: relative; }
+.filter-btn { position: relative; display: grid; place-items: center; width: 38px; height: 38px; border: 0; border-radius: 10px; background: none; color: #2b3a31; cursor: pointer; }
+.filter-btn:hover { background: #eef2ef; }
+.filter-btn .ic { width: 20px; height: 20px; fill: currentColor; }
+.filter-btn .applied { position: absolute; top: 2px; right: 0; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: #194a32; color: #fff; font-size: 10.5px; line-height: 16px; text-align: center; }
+.filter-pop { position: absolute; top: 44px; right: 0; z-index: 20; width: 300px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 14px; background: #fff; box-shadow: 0 12px 32px rgba(0, 0, 0, .14); }
+.filter-pop[hidden] { display: none; }
+.fp-title { margin: 0 0 10px; font-size: 13px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; }
+.fp-cats { margin: 0 0 12px; padding: 0; border: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; }
+.fp-cats legend { padding: 0; margin-bottom: 6px; font-size: 12px; color: var(--muted); }
+.fp-cats label { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.fp-row { display: grid; gap: 10px; }
+.fp-row label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+.fp-row .select { width: 100%; height: 36px; font-size: 13px; color: var(--ink); }
+.fp-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.fp-actions .btn-outline, .fp-actions .btn-primary { min-width: 0; height: 36px; padding: 0 18px; font-size: 13px; }
+.btn-primary { border: 0; border-radius: 8px; background: #194a32; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+
+/* ---------- Remarks column ---------- */
+.rp-remarks { padding: 22px 22px 20px; position: sticky; top: 16px; }
+.rp-remarks h2 { margin-bottom: 14px; text-transform: uppercase; font-size: 13px; letter-spacing: .03em; }
+.thread-wrap { max-height: 420px; overflow-y: auto; }
+.rp-remarks .thread { max-height: none; margin: 0; }
+.rp-remarks .thread .none { color: var(--faint); font-size: 13.5px; }
+.r-meta .chip { padding: 1px 9px; border-radius: 999px; background: #eceeed; color: #555e58; font-size: 11px; }
+.rp-remarks .composer label { font-size: 12px; text-transform: none; letter-spacing: 0; color: var(--muted); font-weight: 500; margin-bottom: 4px; }
+.rp-remarks .composer .select { width: 100%; height: 36px; margin-bottom: 10px; font-size: 13px; }
+.foot-btns { display: inline-flex; gap: 8px; }
+.foot-btns .btn-outline { min-width: 0; height: 34px; padding: 0 16px; font-size: 13px; }
+
+@media (max-width: 1100px) {
+  .rp-grid { grid-template-columns: minmax(0, 1fr); }
+  .rp-remarks { position: static; }
+}
+@media (max-width: 860px) {
+  .rp-head { padding: 18px 16px 8px; }
+  .rp-tests { padding-top: 18px; }
+  .rp-tests-head, .rp-note { padding-left: 16px; padding-right: 16px; }
+  .rp-table th:first-child, .rp-table td:first-child, .rp-table tr.grp td { padding-left: 16px; }
+  .rp-pick { width: 100%; }
+  .rp-pick .select { flex: 1; min-width: 0; }
+  .filter-pop { right: -8px; width: min(300px, calc(100vw - 40px)); }
+}
+
+.rp-table tr.grp td { text-align: left; }
+.rp-table td:nth-child(2) { white-space: normal; min-width: 120px; max-width: 200px; }
+.rp-table th, .rp-table td { padding-left: 12px; padding-right: 12px; }
+.rp-table th:first-child, .rp-table td:first-child, .rp-table tr.grp td { padding-left: 26px; }
+.rp-table th:last-child, .rp-table td:last-child { padding-right: 26px; }

@@ -202,8 +202,8 @@ function batches_list(string $filter = 'all'): array
     $status = test_status_sql('t');
     foreach ($pdo->query(
         "SELECT t.tested_batch_id AS batch_id, COUNT(*) AS n, SUM($status = 'fail') AS failing
-           FROM test_record t
-          WHERE NOT EXISTS (SELECT 1 FROM test_record x WHERE x.tested_batch_id = t.tested_batch_id AND x.test_category = t.test_category
+           FROM v_test_record t
+          WHERE NOT EXISTS (SELECT 1 FROM v_test_record x WHERE x.tested_batch_id = t.tested_batch_id AND x.test_category = t.test_category
                               AND x.biodiesel_blend <=> t.biodiesel_blend AND x.test_parameter = t.test_parameter AND x.test_id > t.test_id)
           GROUP BY t.tested_batch_id"
     )->fetchAll() as $r) {
@@ -302,7 +302,7 @@ function tests_list(string $category = ''): array
 {
     $sql = 'SELECT t.*, b.batch_code, ' . test_status_sql('t') . " AS status,
                    (SELECT COUNT(*) FROM test_remark r WHERE r.test_id = t.test_id) AS remark_count
-              FROM test_record t JOIN batch b ON b.batch_id = t.tested_batch_id";
+              FROM v_test_record t JOIN batch b ON b.batch_id = t.tested_batch_id";
     $args = [];
     if ($category !== '' && in_array($category, TEST_CATEGORIES, true)) {
         $sql .= ' WHERE t.test_category = ?';
@@ -317,7 +317,7 @@ function find_test(string $code): ?array
 {
     $s = db()->prepare('SELECT t.*, b.batch_code, b.liters AS batch_liters, b.stage AS batch_stage, b.created_at AS batch_created, ' . test_status_sql('t') . " AS status,
                                COALESCE(CONCAT(o.first_name, ' ', o.last_name), CONCAT(a.first_name, ' ', a.last_name)) AS tested_by
-                          FROM test_record t JOIN v_batch b ON b.batch_id = t.tested_batch_id
+                          FROM v_test_record t JOIN v_batch b ON b.batch_id = t.tested_batch_id
                           LEFT JOIN operator_accounts o ON o.credential_id = t.created_by LEFT JOIN admin_accounts a ON a.credential_id = t.created_by
                          WHERE t.test_code = ?");
     $s->execute([$code]);

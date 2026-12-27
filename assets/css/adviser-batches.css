@@ -1,0 +1,24 @@
+/* BioLoop - adviser Batch History and Reports (builds on adviser-testing.css) */
+
+/* ---------- Batch history table ---------- */
+.bh-table td { height: 46px; }
+.bh-table th:last-child, .bh-table td:last-child { text-align: left; }
+.bh-table td:last-child { padding-right: 24px; }
+
+/* ---------- Batch profile (the right-hand panel and the report header share these) ---------- */
+.profile-pane .d-head { align-items: center; }
+.open-report { margin-left: auto; display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; color: #4b564f; }
+.open-report:hover { background: #eef2ef; color: #194a32; }
+.open-report .ic { width: 18px; height: 18px; }
+.profile-pane .profile { padding-top: 6px; }
+
+.pf-sec { padding: 16px 0 6px; }
+.pf-sec + .pf-sec { border-top: 1px solid var(--line); margin-top: 10px; }
+.pf-sec h3 { margin: 0; font-size: 12.5px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: var(--ink); }
+.pf-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 20px; margin: 12px 0 8px; }
+.pf-grid > div { min-width: 0; }
+.pf-grid dt { font-size: 12px; color: var(--muted); }
+.pf-grid dd { margin: 3px 0 0; font-family: var(--font-mono); font-size: 13.5px; font-weight: 500; line-height: 1.4; overflow-wrap: anywhere; }
+.pf-none { margin: 10px 0 8px; font-size: 13px; color: var(--faint); }
+
+@media (max-width: 860px) { .bh-table td:last-child { padding-right: 16px; } }

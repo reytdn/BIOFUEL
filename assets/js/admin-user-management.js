@@ -88,7 +88,7 @@
     $('#reqList').innerHTML = r.pending.map((x) => `
       <li class="um-item">
         ${avatar(x)}
-        <span class="um-main"><b>${esc(x.full_name)}</b><small>${esc(x.email)} &bull; ${esc(x.affiliation)} &bull; requested ${esc(stamp(x.created_at))}</small></span>
+        <span class="um-main"><b>${esc(x.full_name)}</b><small>${esc(x.email)} &bull; ${esc(x.affiliation)}${x.contact ? ' &bull; ' + esc(x.contact) : ''} &bull; requested ${esc(stamp(x.created_at))}</small></span>
         ${rolePill(x.level)}
         <span class="um-btns">
           <button class="mini solid" type="button" data-approve="${x.id}">Approve</button>
@@ -127,6 +127,7 @@
     const out = [];
     out.push(a.active ? '<span class="status ok">Active</span>' : '<span class="status muted">Inactive</span>');
     if (a.locked) out.push('<span class="status bad">Locked</span>');
+    if (a.unverified) out.push('<span class="status warn">Not yet verified</span>');
     if (a.must_change) out.push('<span class="status warn">Must change password</span>');
     return out.join(' ');
   }
@@ -138,7 +139,7 @@
       <tr>
         <td><span class="who">${avatar(x)}<span><b>${esc(x.full_name)}${x.id === S.data.me ? ' <em>(you)</em>' : ''}</b><small>${esc(x.code)} &bull; ${esc(x.email)}</small></span></span></td>
         <td>${rolePill(x.level)}</td>
-        <td>${esc(x.affiliation)}</td>
+        <td>${esc(x.affiliation)}${x.contact ? `<br><small class="muted-cell">${esc(x.contact)}</small>` : ''}</td>
         <td>${statusPills(x)}</td>
         <td class="muted-cell">${x.last_login_at ? esc(stamp(x.last_login_at)) : 'Never'}</td>
         <td><button class="mini" type="button" data-manage="${x.id}">Manage</button></td>
@@ -238,7 +239,18 @@
 
   /* ---------- Manage account ---------- */
   const suffixOptions = (sel) => ['<option value="">None</option>'].concat(S.data.suffixes.map((s) => `<option value="${esc(s)}" ${s === sel ? 'selected' : ''}>${esc(s)}</option>`)).join('');
-  const affOptions = (level, sel) => S.data.affiliations[level].map((a) => `<option value="${a.id}" ${a.id === sel ? 'selected' : ''}>${esc(a.name)}</option>`).join('');
+  const GROUPS = [['individual', 'Individuals'], ['school', 'Schools'], ['restaurant', 'Restaurants'], ['stall', 'Stalls'], [null, 'Other']];
+  function affOptions(level, sel) {
+    const option = (a) => `<option value="${a.id}" ${a.id === sel ? 'selected' : ''}>${esc(a.name)}</option>`;
+    const list = S.data.affiliations[level];
+    if (level !== 'donor') return list.map(option).join('');
+    return GROUPS.map(([key, label]) => {
+      const items = list.filter((a) => (a.category || null) === key);
+      return items.length ? `<optgroup label="${label}">${items.map(option).join('')}</optgroup>` : '';
+    }).join('');
+  }
+  const isIndividual = (id) => S.data.affiliations.donor.some((a) => a.category === 'individual' && a.id === Number(id));
+  const contactField = (id, value) => `<div class="field" id="${id}Wrap"><label for="${id}">Contact number</label><input id="${id}" name="contact_number" type="tel" maxlength="20" placeholder="0917 123 4567" value="${esc(value)}"></div>`;
 
   function manageDialog(a) {
     const me = a.id === S.data.me;
@@ -257,6 +269,7 @@
           <div class="field"><label for="mSuffix">Suffix (optional)</label><select id="mSuffix" name="suffix">${suffixOptions(a.suffix)}</select></div>
         </div>
         ${a.level === 'operator' ? '' : `<div class="field"><label for="mAff">Affiliation</label><select id="mAff" name="affiliation_id">${affOptions(a.level, a.affiliation_id)}</select></div>`}
+        ${a.level === 'donor' ? contactField('mContact', a.contact || '') : ''}
         <div class="field"><label for="mEmail">Email</label><input id="mEmail" name="email" type="email" maxlength="190" required value="${esc(a.email)}"></div>
         <div class="dlg-actions"><button type="button" class="pill" data-close>Close</button><button type="submit" class="pill solid">Save changes</button></div>
       </form>
@@ -276,9 +289,16 @@
         action: 'update_account', account_id: a.id,
         first_name: fd.get('first_name'), middle_name: fd.get('middle_name'), last_name: fd.get('last_name'),
         suffix: fd.get('suffix'), affiliation_id: fd.get('affiliation_id') || 0, email: fd.get('email'),
+        contact_number: fd.get('contact_number') || '',
       });
       closeDialog();
     });
+
+    if (a.level === 'donor') {
+      const sync = () => { $('#mContactWrap').hidden = !isIndividual($('#mAff').value); };
+      $('#mAff').addEventListener('change', sync);
+      sync();
+    }
 
     const on = (id, fn) => { const el = $(id); if (el) el.addEventListener('click', fn); };
     on('#aReset', () => confirmDialog(`Reset password for ${a.name}?`,
@@ -311,6 +331,13 @@
           <div class="field"><label for="nSuffix">Suffix (optional)</label><select id="nSuffix" name="suffix">${suffixOptions('')}</select></div>
         </div>
         <div class="field" id="nAffWrap"><label for="nAff">Affiliation</label><select id="nAff" name="affiliation_id"></select></div>
+        <div class="field-row" id="nNewWrap" hidden>
+          <div class="field"><label for="nNewName">Name</label><input id="nNewName" name="new_affiliation" maxlength="60"></div>
+          <div class="field"><label for="nNewType">Type</label><select id="nNewType" name="new_category">
+            <option value="school">School</option><option value="restaurant">Restaurant</option><option value="stall">Stall</option>
+          </select></div>
+        </div>
+        ${contactField('nContact', '')}
         <div class="field"><label for="nEmail">Email</label><input id="nEmail" name="email" type="email" maxlength="190" required></div>
         <div class="dlg-actions"><button type="button" class="pill" data-close>Cancel</button><button type="submit" class="pill solid">Create account</button></div>
       </form>`,
@@ -318,16 +345,25 @@
       const res = await act({
         action: 'create_account', level: fd.get('level'), first_name: fd.get('first_name'), middle_name: fd.get('middle_name'),
         last_name: fd.get('last_name'), suffix: fd.get('suffix'), affiliation_id: fd.get('affiliation_id') || 0, email: fd.get('email'),
+        contact_number: fd.get('contact_number') || '', new_affiliation: fd.get('new_affiliation') || '', new_category: fd.get('new_category') || '',
       });
-      passwordDialog('Account created', 'Give the person their email and this temporary password. They choose a new password at first sign-in.', res);
+      passwordDialog('Account created', `Give the person this temporary password. At their first sign-in they enter a code sent to their email, then choose a new password. ${res.mail_note}`, res);
     });
 
+    const syncFields = () => {
+      const level = $('#nRole').value;
+      const aff = $('#nAff').value;
+      $('#nNewWrap').hidden = !(level === 'donor' && aff === 'new');
+      $('#nContactWrap').hidden = !(level === 'donor' && isIndividual(aff));
+    };
     const syncAff = () => {
       const level = $('#nRole').value;
       $('#nAffWrap').hidden = level === 'operator';     // operators have one automatic affiliation
-      $('#nAff').innerHTML = S.data.affiliations[level].map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join('');
+      $('#nAff').innerHTML = affOptions(level) + (level === 'donor' ? '<option value="new">+ Add a new school, restaurant or stall…</option>' : '');
+      syncFields();
     };
     $('#nRole').addEventListener('change', syncAff);
+    $('#nAff').addEventListener('change', syncFields);
     syncAff();
   }
 

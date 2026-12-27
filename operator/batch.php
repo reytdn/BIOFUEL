@@ -7,7 +7,7 @@ $src = $pdo->prepare('SELECT b.bin_code, l.location_name FROM v_batch_source s J
 $src->execute([$id]); $sources = $src->fetchAll();
 $history = batch_stage_history($id);
 $p = $pdo->prepare('SELECT pr.pickup_code, bn.bin_code, bs.liters FROM batch_source bs JOIN pickup_request pr ON pr.pickup_id = bs.pickup_id JOIN bin bn ON bn.bin_id = pr.pickup_bin_id WHERE bs.batch_id = ? ORDER BY pr.pickup_collected_time, pr.pickup_id'); $p->execute([$id]); $pickups = $p->fetchAll();
-$t = $pdo->prepare('SELECT t.*, ' . test_status_sql('t') . ' AS status FROM test_record t WHERE t.tested_batch_id = ? ORDER BY t.test_id'); $t->execute([$id]); $tests = $t->fetchAll();
+$t = $pdo->prepare('SELECT t.*, ' . test_status_sql('t') . ' AS status FROM v_test_record t WHERE t.tested_batch_id = ? ORDER BY t.test_id'); $t->execute([$id]); $tests = $t->fetchAll();
 $failing = count(array_filter($tests, fn ($x) => $x['status'] === 'fail'));
 $d = $pdo->prepare('SELECT d.delivery_code, d.status FROM delivery_batch x JOIN delivery_order d ON d.delivery_id = x.delivery_id WHERE x.batch_id = ? ORDER BY d.delivery_id DESC'); $d->execute([$id]); $orders = $d->fetchAll();
 if ($stage === $last) { $next = 'Released'; }

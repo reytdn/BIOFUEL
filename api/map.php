@@ -23,7 +23,7 @@ run_api(function () {
         // Bins whose oil went into tested batches, through the associative table batch_source.
         $rows = $pdo->query(
             'SELECT b.bin_code, l.latitude, l.longitude, COUNT(DISTINCT t.test_id) AS tests, COUNT(DISTINCT t.tested_batch_id) AS batches
-               FROM test_record t
+               FROM v_test_record t
                JOIN batch_source s ON s.batch_id = t.tested_batch_id
                JOIN pickup_request p ON p.pickup_id = s.pickup_id
                JOIN bin b ON b.bin_id = p.pickup_bin_id

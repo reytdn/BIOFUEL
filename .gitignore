@@ -1,0 +1,5 @@
+
+# secrets and runtime files
+config/mail.local.php
+storage/mail-outbox.php
+config/db.local.php

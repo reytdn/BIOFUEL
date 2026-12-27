@@ -172,3 +172,28 @@ body.holding { display: grid; place-items: center; min-height: 100vh; padding: 2
 .cp-alt { margin: 18px 0 0; text-align: center; }
 .cp-alt .link-btn { text-decoration: none; color: var(--muted); }
 .cp-alt .link-btn:hover { color: var(--green-900); text-decoration: underline; }
+
+/* ---------- First-login code ---------- */
+.field input.code-input { height: 56px; text-align: center; font-size: 26px; font-weight: 700; letter-spacing: .4em; }
+.code-alt { display: flex; align-items: center; justify-content: space-between; margin-top: 18px; }
+.code-alt .link-btn:disabled { color: var(--muted); cursor: default; text-decoration: none; }
+
+/* ---- register page: compact so it fits one screen ---- */
+body.register .panel-top { height: 52px; }
+body.register .panel-main { padding-top: 0; padding-bottom: 16px; align-items: center; }
+body.register .form-wrap { max-width: 600px; }
+body.register .form-wrap h1 { margin: 8px 0 2px; font-size: 26px; }
+body.register .subtitle { margin: 0; font-size: 13px; }
+body.register .login-form { margin-top: 14px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
+body.register .grid-2, body.register .hint, body.register .form-error, body.register .btn-lg { grid-column: 1 / -1; }
+body.register .hint { order: 1; margin: 0; }
+body.register .form-error, body.register .btn-lg { order: 2; }
+body.register .field label { margin-bottom: 3px; }
+body.register .field input, body.register .select select { height: 40px; }
+body.register .btn-lg { height: 42px; margin: 0; }
+body.register .form-foot { margin-top: 10px; padding-top: 8px; }
+@media (min-width: 1024px) {
+  body.register .aside, body.register .panel { max-height: 100vh; overflow-y: auto; }
+  body.register .aside { padding-top: 24px; padding-bottom: 20px; }
+}
+@media (max-width: 560px) { body.register .login-form { grid-template-columns: minmax(0, 1fr); } }

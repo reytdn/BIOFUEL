@@ -30,6 +30,9 @@ class ApiError extends RuntimeException
 function in_transaction(callable $work): mixed
 {
     $pdo = db();
+    if ($pdo->inTransaction()) {
+        return $work($pdo);   // already inside one: the outer call commits or rolls back everything
+    }
     $pdo->beginTransaction();
     try {
         $result = $work($pdo);
@@ -53,7 +56,7 @@ function run_api(callable $handler): void
     } catch (PDOException $e) {
         error_log('[BioLoop] ' . $e->getMessage());
         json_error(
-            'Database error. Check that MySQL is running and that database/schema.sql was imported.',
+            'Database error. Check that MySQL is running and that the database/*.sql files were imported (run php scripts/check_db.php).',
             500,
             APP_DEBUG ? ['detail' => $e->getMessage()] : []
         );

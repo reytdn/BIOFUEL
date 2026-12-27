@@ -3,6 +3,29 @@
 Web platform for collecting used cooking oil (UCO) and tracing it to biodiesel. Roles: admin, operator, donor,
 adviser. Plain PHP with JSON endpoints and `fetch`; no framework, no build step.
 
+## Database setup (start here)
+- **New setup:** phpMyAdmin > Import > `database/bioloop_full.sql`. That one file has every table and the sample data. **It deletes an existing `bioloop` database.**
+- **Keep your existing data:** import `migrate_signup_verify.sql`, then `migrate_relations.sql` (safe to re-run).
+- **Check the connection:** `php scripts/check_db.php`. Different MySQL user, password or port: copy `config/db.example.php` to `config/db.local.php`.
+- The longer step-by-step import list further down is only needed if you are changing the individual SQL files.
+
+## Sign-up, email code and Testing Records design (newest change)
+- **Run `database/migrate_signup_verify.sql` LAST** (once on your existing database; after `migrate_admin_testing.sql` on a fresh install). Login fails until it is imported.
+- **Email:** copy `config/mail.example.php` to `config/mail.local.php` and fill in an SMTP account (Gmail needs an App password). Until then, with `APP_DEBUG` on, emails and codes are written to `storage/mail-outbox.php`.
+- **Donor sign-up is for Individuals only** (contact number required). Schools, restaurants and stalls are added by an admin, who can also type a new one. Individuals choose "Individual" as affiliation when logging in.
+- **First login** of an account approved or added from now on asks for a 6-digit emailed code (3 minutes, 5 tries, resend after 60 s; settings in `config/config.php`). Existing accounts are not asked.
+- Admin Testing Records now looks like the other admin pages (same header, summary cards, tabs, buttons and table).
+
+## Admin Testing Records 
+Records, Batches, Configuration and Activity Log tabs (`admin/testing-records.php`).
+- **Run `database/migrate_admin_testing.sql` LAST** (after `migrate_map.sql` on a fresh install, or once on your existing database; back up first; safe to re-run).
+  `seed_testing.sql` can only be run BEFORE it, because it writes the old `test_record` columns.
+- **Many-to-many:** `standard_parameter` (standard <-> parameter, with limit and method) and `batch_reagent` (batch step <-> reagent, with amount).
+- `test_record` now stores `parameter_id`, `standard_id`, `tester_id`; read it through the view `v_test_record`.
+- `audit_log` (replaces `test_record_history`) feeds Version History and the Activity Log.
+- Clearance: Released = stage Release; On Hold / Rejected = a `batch_decision` row; Pending = neither. Held or rejected batches cannot advance or be released.
+- Lab reports are saved in `uploads/lab/` (must be writable by PHP). Logic: `includes/testing_admin.php`; endpoints `api/admin/testing_*.php`.
+
 ## Changes since BIOFUEL-Rey (read this first if you are merging or continuing from Rey's version)
 
 Everything below was changed or added on top of `BIOFUEL-Rey`. Rey's operator and admin pages, accounts, donor side and hardware code are
@@ -84,7 +107,7 @@ A fresh install uses the import order in "Set up".
 1. Copy the project folder into `htdocs` (XAMPP) or `www` (Laragon) as `bioloop`. Start Apache and MySQL.
    Requires PHP 8.0+ (`pdo_mysql`, `mbstring`) and MySQL 5.7+ / MariaDB 10.2+.
 2. phpMyAdmin > Import, **on a fresh database, in this order** (all in `database/`):
-   `schema.sql`, `auth.sql`, `portal.sql`, `donor_rewards_admin.sql`, `seed_admin.sql`, `seed.sql`, `seed_portal.sql`, `seed_operator.sql`, `seed_adviser.sql`, `seed_testing.sql`, `migrate_map.sql`.
+   `schema.sql`, `auth.sql`, `portal.sql`, `donor_rewards_admin.sql`, `seed_admin.sql`, `seed.sql`, `seed_portal.sql`, `seed_operator.sql`, `seed_adviser.sql`, `seed_testing.sql`, `migrate_map.sql`, `migrate_admin_testing.sql`.
    - **Upgrading from the earlier layout?** The keys changed (see Keys below), so drop the old `bioloop` database and
      import everything again. Existing data is not migrated; the seed files recreate the sample data.
    - **Already have a database from the previous version of this project?** Run `database/migrate_associative.sql` once
@@ -268,9 +291,15 @@ and the shared functions in `includes/operator.php`.
 
 ## Not built yet
 - Adviser pages other than the Dashboard and Testing Records: Batch History and Reports (their nav entries and the "See Batch History" button are placeholders)
-- Admin modules still to build: Testing Records, Analytics, Reports, Accounts and Finances
+- Admin modules still to build: Analytics, Reports, Accounts and Finances
 - Pickup requests can be rescheduled, cancelled and marked en route, but there is no automatic "missed" handling: an open pickup past its planned time is just shown as Late until someone acts on it
 - SMS alerts: the preference is saved but nothing is sent
 - Predicted feedstock parameters are placeholders (`includes/predictions.php`)
 - No admin 2-step code, no "Keep me signed in", no phone or address fields on accounts, no email sending
   (password requests are handled by an admin in User Management)
+
+
+## Adviser Batch History and Reports
+`adviser/batch-history.php` and `adviser/reports.php` are read-only. They show what the admin records under
+Testing Records > Batches (`batch_profile`, `batch_step`, `batch_reagent`) plus the batch's test results.
+No extra SQL file is needed. Logic: `includes/batch_profile.php`.
