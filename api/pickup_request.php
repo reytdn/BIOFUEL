@@ -4,14 +4,14 @@ declare(strict_types=1);
 require_once __DIR__ . '/../includes/db.php';
 require_once __DIR__ . '/../includes/helpers.php';
 require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../includes/operator.php';
 
 /**
  * POST api/pickup_request.php   (JSON body)   admins and operators
  *   { "bin_code": "BIN-001", "priority": "standard|high|urgent",
  *     "scheduled_time": "2026-12-03T17:00", "instructions": "optional text" }
  *
- * STATUS: validated and ready, but it will NOT touch the database while
- * PICKUP_WRITES_ENABLED is false (config/config.php).
+ * Creates a 'scheduled' pickup request for the bin. A bin can have only one open (scheduled or en route) request.
  */
 run_api(function () {
     $requester = require_roles_api(['admin', 'operator']);
@@ -63,15 +63,6 @@ run_api(function () {
         'instructions'   => $instructions !== '' ? $instructions : null,
     ];
 
-    /* ---------- switch ---------- */
-    if (!PICKUP_WRITES_ENABLED) {
-        json_out([
-            'saved'   => false,
-            'message' => 'Pickup writes are switched off (PICKUP_WRITES_ENABLED is false). Nothing was saved.',
-            'payload' => $payload,
-        ], 503);
-    }
-
     /* ---------- prepared queries ---------- */
     $pdo = db();
     $pdo->beginTransaction();
@@ -115,6 +106,8 @@ run_api(function () {
             $bin['bin_current_volume'],
         ]);
         $pdo->commit();
+        notify_team('bins', $pickupCode . ' requested', $payload['bin_code'] . ' • planned for ' . date('M j, g:i A', strtotime($payload['scheduled_time'])) . ($payload['priority'] !== 'standard' ? ' • ' . $payload['priority'] : '') . '.', 'pickup-new:' . $pickupCode);
+        log_activity($requesterId, 'pickups', 'Requested ' . $pickupCode, $payload['bin_code'] . ' • ' . date('M j, g:i A', strtotime($payload['scheduled_time'])));
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) {
             $pdo->rollBack();

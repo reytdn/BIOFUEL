@@ -27,37 +27,34 @@ run_api(function () {
             $message = review_deposit($user['id'], $id, false, 0);
             break;
         case 'pickup':
-            $message = log_pickup($user['id'], strtoupper((string) ($in['bin_code'] ?? '')), $optional('weight_kg', 0.01, 100000, 'Collected weight'), (string) ($in['note'] ?? ''));
+            $message = log_pickup($user['id'], strtoupper((string) ($in['bin_code'] ?? '')), $optional('weight_kg', 0.01, 100000, 'Collected weight'), (string) ($in['note'] ?? ''), strtoupper((string) ($in['pickup_code'] ?? '')), !in_array($in['emptied'] ?? true, [false, 0, '0', 'false'], true));
+            break;
+        case 'pickup_enroute':
+        case 'pickup_reschedule':
+        case 'pickup_cancel':
+            $message = update_pickup($user['id'], strtoupper((string) ($in['pickup_code'] ?? '')), substr((string) $in['action'], 7), $in);
             break;
         case 'bin_status':
             $message = set_bin_status($user['id'], strtoupper((string) ($in['bin_code'] ?? '')), (string) ($in['status'] ?? ''));
             break;
         case 'batch_new':
-            $bins = is_array($in['bins'] ?? null) ? $in['bins'] : [];
-            $message = create_batch($user['id'], $optional('liters', 1, 10000, 'Volume'), array_map(fn ($c) => strtoupper((string) $c), $bins));
+            $message = create_batch($user['id'], (string) ($in['date'] ?? ''), is_array($in['sources'] ?? null) ? $in['sources'] : []);
             break;
         case 'batch_advance':
             $message = advance_batch($id, (int) ($in['stage'] ?? -1), $user['id']);
             break;
-        case 'batch_ffa':
-            $message = save_ffa($id, $number('ffa', 0, 100, 'FFA (%)'), $user['id']);
-            break;
         case 'test_save':
-            $batch = find_batch((string) ($in['batch_code'] ?? ''));
-            if (!$batch) {
-                json_error('Choose a batch.', 422);
-            }
-            $message = record_test($user['id'], (int) $batch['batch_id'], (string) ($in['stage'] ?? ''), $in);
+            $message = save_test_record($user['id'], $in);
             break;
-        case 'test_review':
-            $message = request_technical_review($user['id'], $id);
+        case 'test_remark':
+            $message = add_test_remark($id, $user['id'], (string) ($in['body'] ?? ''));
             break;
         case 'delivery_new':
             $date = (string) ($in['date'] ?? '');
             if (parse_ymd($date) === null || $date < date('Y-m-d')) {
                 json_error('Choose today or a later date.', 422);
             }
-            $message = create_delivery($user['id'], (string) ($in['type'] ?? ''), is_array($in['references'] ?? null) ? $in['references'] : (string) ($in['reference'] ?? ''), trim((string) ($in['destination'] ?? '')), $date);
+            $message = create_delivery($user['id'], is_array($in['references'] ?? null) ? $in['references'] : (string) ($in['reference'] ?? ''), trim((string) ($in['destination'] ?? '')), $date);
             break;
         case 'delivery_advance':
             $message = advance_delivery($id, (string) ($in['status'] ?? ''), $user['id']);

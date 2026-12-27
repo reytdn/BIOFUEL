@@ -2,8 +2,8 @@
 require_once __DIR__ . '/../includes/operator_page.php';
 $guides = [
   ['clipboard', 'How to log a pickup', 'Open Bin Monitoring, choose the bin and confirm the collected weight. The oil then waits in Pickup history until you put it in a batch.'],
-  ['flask', 'How to enter an FFA result', 'When a batch reaches FFA screening a feedstock test appears in Testing Records. Titrate a sample, then enter the result to link it to the batch.'],
-  ['truck', 'How to create a delivery order', 'In Logistics choose New order, pick inbound (a bin to the hub) or outbound (a released batch to a pilot recipient), then the date.'],
+  ['flask', 'How to record a test result', 'Open Testing Records and choose New result. Pick the batch, the test and its limit, then enter the result. It is linked to the batch, and its Pass or Fail status is worked out from the limit.'],
+  ['truck', 'How to create a delivery order', 'In Logistics choose New order, tick the released batches to deliver, choose the pilot recipient, then the date. Only Released batches can be delivered. Collecting oil from a bin is a pickup, not a delivery.'],
   ['lock', 'Reactor safety', 'Work only with a faculty adviser present. Wear full PPE.'],
 ];
 $title = 'Help and guides'; $active = ''; $scripts = ['operator-pages.js'];

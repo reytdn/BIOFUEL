@@ -14,13 +14,6 @@ const APP_TIMEZONE   = 'Asia/Manila';
 const APP_UTC_OFFSET = '+08:00';  // keeps the MySQL session in the same timezone as PHP
 const APP_DEBUG      = true;      // true = API errors include technical detail. Set false when deployed.
 
-/**
- * Pickup requests are NOT written to the database until the map / location
- * design is settled. api/pickup_request.php has the queries ready; flip this
- * to true (and PICKUP_SUBMIT_ENABLED in assets/js/bin-monitoring.js) to go live.
- */
-const PICKUP_WRITES_ENABLED = false;
-
 /* ---------- Login & accounts ---------- */
 const SESSION_NAME         = 'bioloop_session';
 const SESSION_IDLE_SECONDS = 7200;   // sign out after 2 hours without activity
@@ -77,16 +70,7 @@ const LITERS_TO_KG = 0.915;
 
 const OPERATOR_CAN_RELEASE = false;
 
-// Outbound delivery orders may only go to the approved pilot recipients, and inbound ones to the hub: both are rows of
+// Delivery orders (released UCO batches) may only go to the approved pilot recipients, which are rows of
 // the `recipient` table (add or switch off a recipient there, no code change needed).
 
 // Bin weight limit shown as "of 50 kg" is the bin capacity in litres x 0.915 (see bin_capacity in the database).
-// Screening limits for feedstock and B100 tests (Testing Records).
-const FFA_DIRECT_MAX_PCT   = 2.0;    // up to this goes straight to base processing
-const FFA_ACID_MAX_PCT     = 5.0;    // above this is quarantined
-const WATER_MAX_PCT        = 0.05;
-const ACID_VALUE_MAX       = 4.0;
-const VISCOSITY_MIN        = 1.9;
-const VISCOSITY_MAX        = 6.0;
-const FLASH_POINT_MIN_C    = 101.0;
-const BLEND_TOLERANCE_PCT  = 2.0;

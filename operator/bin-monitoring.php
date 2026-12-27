@@ -16,7 +16,7 @@ require __DIR__ . '/../includes/portal_top.php';
 ?>
   <div class="heading">
     <div><h1>Bin Monitoring</h1><p class="muted">Log pickups and keep every SmartBin status up to date.</p></div>
-    <div class="heading-actions"><a class="btn soft" href="pickup-history.php">Pickup history</a><button type="button" class="btn" data-op="pickup" data-bin="<?= h($sel['code'] ?? '') ?>">Log pickup</button></div>
+    <div class="heading-actions"><a class="btn soft" href="pickup-history.php">Pickup history</a><button type="button" class="btn soft" data-op="pickup-request" data-bin="<?= h($sel['code'] ?? '') ?>">Request pickup</button><button type="button" class="btn" data-op="pickup" data-bin="<?= h($sel['code'] ?? '') ?>">Log pickup</button></div>
   </div>
 
 <?php if ($sel): ?>
@@ -63,5 +63,5 @@ require __DIR__ . '/../includes/portal_top.php';
       <?php endif; ?>
     </div>
   </div>
-<?= page_data(['page' => 'bins', 'bins' => $bins, 'selected' => $sel['code'] ?? null, 'series' => $series]) ?>
+<?= page_data(['page' => 'bins', 'bins' => $bins, 'open_bins' => open_pickup_bins(), 'selected' => $sel['code'] ?? null, 'series' => $series]) ?>
 <?php require __DIR__ . '/../includes/portal_bottom.php'; ?>

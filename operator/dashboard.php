@@ -14,8 +14,8 @@ require __DIR__ . '/../includes/portal_top.php';
   <div class="stats four">
     <a class="stat" href="bin-monitoring.php"><span class="label">BINS NEEDING PICKUP</span><span class="value"><b id="sBins">–</b></span><small id="sBinsNote">&nbsp;</small></a>
     <a class="stat" href="batch-records.php"><span class="label">ACTIVE BATCHES</span><span class="value"><b id="sBatches">–</b></span><small id="sBatchesNote">&nbsp;</small></a>
-    <a class="stat" href="testing-records.php"><span class="label">PENDING TEST RESULTS</span><span class="value"><b id="sTests">–</b></span><small id="sTestsNote">&nbsp;</small></a>
-    <a class="stat" href="logistics.php"><span class="label">DELIVERIES TODAY</span><span class="value"><b id="sDeliveries">–</b></span><small id="sDeliveriesNote">&nbsp;</small></a>
+    <a class="stat" href="testing-records.php"><span class="label">TESTS OUTSIDE LIMIT</span><span class="value"><b id="sTests">–</b></span><small id="sTestsNote">&nbsp;</small></a>
+    <a class="stat" href="logistics.php?view=deliveries"><span class="label">DELIVERIES TODAY</span><span class="value"><b id="sDeliveries">–</b></span><small id="sDeliveriesNote">&nbsp;</small></a>
   </div>
 
   <div class="grid three">
@@ -26,6 +26,6 @@ require __DIR__ . '/../includes/portal_top.php';
 
   <div class="grid two even">
     <section class="card" id="verify"><div class="card-head"><h2>Deposits to verify</h2><span class="muted" id="sPending">&nbsp;</span></div><ul class="rows" id="pendingList"></ul></section>
-    <section class="card" id="deliveries"><div class="card-head"><h2>Deliveries</h2><a class="link" href="logistics.php">Open Logistics</a></div><ul class="rows" id="deliveryList"></ul></section>
+    <section class="card" id="deliveries"><div class="card-head"><h2>Deliveries</h2><a class="link" href="logistics.php?view=deliveries">Open Logistics</a></div><ul class="rows" id="deliveryList"></ul></section>
   </div>
 <?php require __DIR__ . '/../includes/portal_bottom.php'; ?>

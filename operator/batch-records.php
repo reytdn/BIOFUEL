@@ -34,5 +34,5 @@ require __DIR__ . '/../includes/portal_top.php';
       <ul class="rows"><?php foreach (batch_stages() as $i => $name): ?><li><span class="row"><span class="grow"><?= h($name) ?></span><span class="stage-count"><?= (int) $pipe[$i] ?></span></span></li><?php endforeach; ?></ul>
     </section>
   </div>
-<?= page_data(['page' => 'batches', 'bin_options' => bins_with_unbatched_oil()]) ?>
+<?= page_data(['page' => 'batches'] + new_batch_form_data()) ?>
 <?php require __DIR__ . '/../includes/portal_bottom.php'; ?>

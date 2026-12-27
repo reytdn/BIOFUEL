@@ -4,11 +4,12 @@ declare(strict_types=1);
 /** Small pieces shared by the operator pages. */
 
 /** A row of filter links: ?<param>=value. @param array<string,string> $options value => label */
-function seg_links(array $options, string $current, string $param = 'filter', string $label = 'Filter'): string
+function seg_links(array $options, string $current, string $param = 'filter', string $label = 'Filter', array $keep = []): string
 {
     $out = '<nav class="seg" aria-label="' . h($label) . '">';
     foreach ($options as $value => $text) {
-        $href = $value === array_key_first($options) ? '?' : '?' . http_build_query([$param => $value]);
+        $q = $keep + ($value === array_key_first($options) ? [] : [$param => $value]);   // $keep: other query values to carry along
+        $href = '?' . http_build_query($q);
         $out .= '<a href="' . h($href) . '" aria-selected="' . ($value === $current ? 'true' : 'false') . '">' . h($text) . '</a>';
     }
     return $out . '</nav>';

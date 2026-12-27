@@ -25,6 +25,7 @@ $pendingTotal = $pending['requests'] + $pending['resets'];
 ?>
 <svg class="sprite" width="0" height="0" aria-hidden="true">
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+  <symbol id="i-recycle" viewBox="0 0 24 24"><path d="M7 19H4.8a1.8 1.8 0 0 1-1.6-2.7L7.2 9.5"/><path d="M11 19h8.2a1.8 1.8 0 0 0 1.6-2.7l-1.2-2.1"/><path d="m14 16-3 3 3 3"/><path d="M8.3 13.6 7.2 9.5 3.1 10.6"/><path d="m9.3 5.8 1.1-1.9a1.8 1.8 0 0 1 3.1 0l4 6.9"/><path d="m13.4 9.6 4.1 1.1 1.1-4.1"/></symbol>
   <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
   <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
@@ -47,11 +48,7 @@ $pendingTotal = $pending['requests'] + $pending['resets'];
   <button class="icon-btn plain" id="navBtn" type="button" aria-label="Open navigation" aria-controls="drawer" aria-expanded="false"><svg class="ic"><use href="#i-menu"/></svg></button>
 
   <div class="brand">
-    <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
-      <circle cx="20" cy="20" r="20" fill="#1d4d37"/>
-      <path d="M26 13.5a9 9 0 1 0 1.2 9.5" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"/>
-      <circle cx="21" cy="19" r="2.6" fill="#fff"/>
-    </svg>
+    <span class="brand-dot" aria-hidden="true"><svg class="ic"><use href="#i-recycle"/></svg></span>
     <div class="brand-text"><strong>BioLoop</strong><small><?= h($shellTitle) ?></small></div>
   </div>
 

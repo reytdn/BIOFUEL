@@ -1,5 +1,5 @@
 -- BioLoop - sample accounts and activity for the donor and operator portals (development only).
--- Run LAST, once, on a fresh database (after seed_admin.sql and seed.sql). Delete these accounts before real use.
+-- Run once, on a fresh database, after seed_admin.sql and seed.sql (then run seed_testing.sql). Delete these accounts before real use.
 --
 --   Donor    : donor@bioloop.test     affiliation Restaurant A   password Donor-Loop-2026
 --   Donor    : donor2@bioloop.test    affiliation Restaurant B   password Donor-Loop-2026
@@ -18,7 +18,7 @@ SET @yy = DATE_FORMAT(CURDATE(), '%y');
 SET @t_dep = (SELECT type_id FROM ledger_entry_type WHERE type_name = 'deposit');
 
 INSERT INTO code_counters (counter_key, year_code, last_number) VALUES
-('DON', @yy, 3), ('OPR', @yy, 3), ('DEP', @yy, 8), ('UCO', @yy, 3), ('DEL', @yy, 1), ('PU', @yy, 1)
+('DON', @yy, 3), ('OPR', @yy, 3), ('DEP', @yy, 8), ('UCO', @yy, 3), ('DEL', @yy, 0), ('PU', @yy, 1)
 ON DUPLICATE KEY UPDATE last_number = GREATEST(last_number, VALUES(last_number));
 
 INSERT INTO user_credentials (email, password_hash, access_level)
@@ -111,13 +111,13 @@ INSERT INTO notification (donor_id, kind, title, body, created_at) VALUES
 (@don1, 'points',   '+132 BioPoints credited', CONCAT('Your deposit DEP-', @yy, '-000007 (13.2 L) was verified.'), NOW() - INTERVAL 1 DAY),
 (@don1, 'deposits', 'Scan recorded',           CONCAT('DEP-', @yy, '-000008 at BIN-001 is waiting for verification.'), NOW() - INTERVAL 20 MINUTE);
 
-INSERT INTO batch (batch_code, liters, stage, created_by, created_at, updated_at) VALUES
-(CONCAT('UCO-', @yy, '-0001'), 60.00, 5, @op, NOW() - INTERVAL 6 DAY, NOW()),
-(CONCAT('UCO-', @yy, '-0002'), 55.00, 2, @op, NOW() - INTERVAL 2 DAY, NOW()),
-(CONCAT('UCO-', @yy, '-0003'), 40.00, 0, @op, NOW(), NOW());
+-- Three sample batches, all still at Intake (stage 0). Their pickups come from seed_operator.sql and their lab results from seed_testing.sql.
+INSERT INTO batch (batch_code, stage, created_by, created_at, updated_at) VALUES
+(CONCAT('UCO-', @yy, '-0001'), 0, @op, NOW() - INTERVAL 4 DAY, NOW() - INTERVAL 4 DAY),
+(CONCAT('UCO-', @yy, '-0002'), 0, @op, NOW() - INTERVAL 2 DAY, NOW() - INTERVAL 2 DAY),
+(CONCAT('UCO-', @yy, '-0003'), 0, @op, NOW() - INTERVAL 2 HOUR, NOW() - INTERVAL 2 HOUR);
 
-INSERT INTO delivery_order (delivery_code, recipient_id, status, scheduled_date, created_by) VALUES
-(CONCAT('DEL-', @yy, '-0001'), (SELECT recipient_id FROM recipient WHERE recipient_type = 'hub' LIMIT 1), 'in_transit', CURDATE(), @op);
+-- No sample delivery order: a delivery needs a Released batch, and all three sample batches are at Intake.
 
 -- A collection an operator logged: the bin was emptied five days ago.
 INSERT INTO pickup_request (pickup_code, pickup_bin_id, pickup_requester_id, pickup_status, pickup_load_volume,

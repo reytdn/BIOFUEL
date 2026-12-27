@@ -61,20 +61,21 @@ CREATE TABLE IF NOT EXISTS pickup_request (
     pickup_code             VARCHAR(12)  NOT NULL,         -- natural key, PU-26-0001
     pickup_bin_id           INT UNSIGNED NOT NULL,
     pickup_requester_id     INT UNSIGNED NOT NULL,         -- the admin or operator who asked (user_credentials)
-    pickup_status           ENUM('scheduled','en_route','collected','missed') NOT NULL DEFAULT 'scheduled',
+    pickup_status           ENUM('scheduled','en_route','collected','cancelled') NOT NULL DEFAULT 'scheduled',   -- 'late' is not a status: an open pickup past its planned time is late (worked out, never stored)
     pickup_priority         ENUM('standard','high','urgent') NOT NULL DEFAULT 'standard',
     pickup_instructions     TEXT         NULL,
     pickup_load_volume      DECIMAL(7,2) NULL,             -- bin volume (L) at the moment of request
     pickup_load_weight      DECIMAL(8,2) GENERATED ALWAYS AS (ROUND(pickup_load_volume * 0.915, 2)) STORED,
-    pickup_requested_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    pickup_scheduled_time   DATETIME     NOT NULL,         -- preferred collection time
-    pickup_enroute_time     DATETIME     NULL,
-    pickup_collected_time   DATETIME     NULL,
+    -- A pickup has one timeline, in this order: requested -> scheduled for -> en route -> collected.
+    -- (A pickup ends when the oil is collected. Moving oil afterwards is a batch, then a delivery.)
+    pickup_requested_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,   -- when the request was made
+    pickup_scheduled_time   DATETIME     NOT NULL,         -- when the collection is planned for (not when it happened)
+    pickup_enroute_time     DATETIME     NULL,             -- when the collector set off
+    pickup_collected_time   DATETIME     NULL,             -- when the bin was actually emptied
     pickup_collected_by     INT UNSIGNED NULL,             -- the operator who emptied the bin
     pickup_collected_volume DECIMAL(7,2) NULL,             -- litres actually taken out
     pickup_collected_weight DECIMAL(8,2) GENERATED ALWAYS AS (ROUND(pickup_collected_volume * 0.915, 2)) STORED,
     pickup_note             VARCHAR(255) NULL,
-    pickup_delivered_time   DATETIME     NULL,
     PRIMARY KEY (pickup_id),
     UNIQUE KEY uq_pickup_code (pickup_code),
     KEY idx_pickup_bin_status (pickup_bin_id, pickup_status),
@@ -175,49 +176,45 @@ CREATE TABLE IF NOT EXISTS batch_stage (
 ) ENGINE=InnoDB;
 
 INSERT IGNORE INTO batch_stage (stage_no, stage_name) VALUES
-(0, 'Intake'), (1, 'Pretreatment'), (2, 'FFA screening'), (3, 'Reaction'), (4, 'Purification'), (5, 'QC and blending'), (6, 'Released');
+(0, 'Intake'), (1, 'Processing'), (2, 'Release');
 
--- The FFA result is not kept here: it is the latest feedstock test of the batch (view v_batch_ffa).
+-- A batch's lab results are test_record rows (below) and its litres are the sum of its batch_source rows
+-- (view v_batch): neither is a column of the batch.
 CREATE TABLE IF NOT EXISTS batch (
     batch_id   INT UNSIGNED NOT NULL AUTO_INCREMENT,
     batch_code VARCHAR(13)  NOT NULL,                      -- natural key, UCO-26-0001
-    liters     DECIMAL(8,2) NOT NULL,
     stage      TINYINT UNSIGNED NOT NULL DEFAULT 0,
-    created_by INT UNSIGNED NOT NULL,                      -- the operator
+    created_by INT UNSIGNED NOT NULL,                      -- the operator or admin who created it (user_credentials)
     created_at DATETIME     NOT NULL,
     updated_at DATETIME     NOT NULL,
     PRIMARY KEY (batch_id),
     UNIQUE KEY uq_batch_code (batch_code),
-    CONSTRAINT fk_batch_operator FOREIGN KEY (created_by) REFERENCES operator_accounts (credential_id),
+    CONSTRAINT fk_batch_creator  FOREIGN KEY (created_by) REFERENCES user_credentials (credential_id),
     CONSTRAINT fk_batch_stage    FOREIGN KEY (stage)      REFERENCES batch_stage (stage_no)
 ) ENGINE=InnoDB;
 
--- Where a delivery goes. The hub receives inbound orders; pilot recipients receive outbound ones.
+-- Where a delivery goes: the approved pilot recipients of released UCO batches.
 CREATE TABLE IF NOT EXISTS recipient (
     recipient_id   INT UNSIGNED NOT NULL AUTO_INCREMENT,
     recipient_name VARCHAR(100) NOT NULL,
-    recipient_type ENUM('hub','pilot') NOT NULL,
     is_active      TINYINT(1)   NOT NULL DEFAULT 1,
     PRIMARY KEY (recipient_id),
     UNIQUE KEY uq_recipient_name (recipient_name)
 ) ENGINE=InnoDB;
 
-INSERT IGNORE INTO recipient (recipient_name, recipient_type) VALUES
-('Processing hub', 'hub'), ('Barangay generator set', 'pilot'), ('Farm cooperative', 'pilot');
+INSERT IGNORE INTO recipient (recipient_name) VALUES ('Barangay generator set'), ('Farm cooperative');
 
--- A delivery order is the trip itself: type, recipient, date and status. WHAT it carries is in the two
--- associative tables below (delivery_bin for inbound, delivery_batch for outbound), so one order can carry
--- several bins or several released batches, and a bin or batch can appear in several orders over time.
--- The order's litres are the sum of its lines (view v_delivery_total), not a second copy of the same number.
+-- A delivery order takes RELEASED UCO batches to a pilot recipient. (Collecting oil from a bin is a pickup, see
+-- pickup_request, not a delivery.) WHAT an order carries is in delivery_batch, so one order can carry several batches
+-- and a batch can appear in several orders over time. The order's litres are the sum of its lines (v_delivery_total).
 CREATE TABLE IF NOT EXISTS delivery_order (
     delivery_id    INT UNSIGNED NOT NULL AUTO_INCREMENT,
     delivery_code  VARCHAR(13)  NOT NULL,                  -- natural key, DEL-26-0001
-    order_type     ENUM('inbound','outbound') NOT NULL DEFAULT 'outbound',   -- inbound = bins to hub, outbound = released batches to a pilot recipient
     recipient_id   INT UNSIGNED NOT NULL,
     status         ENUM('scheduled','in_transit','delivered') NOT NULL DEFAULT 'scheduled',
     scheduled_date DATE         NOT NULL,
-    in_transit_at  DATETIME     NULL,
-    delivered_at   DATETIME     NULL,                      -- inbound: arrival at the hub. outbound: the recipient confirmed
+    in_transit_at  DATETIME     NULL,                      -- the batches left the hub
+    delivered_at   DATETIME     NULL,                      -- the recipient confirmed
     created_by     INT UNSIGNED NOT NULL,                  -- the operator or admin who created the order
     created_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (delivery_id),
@@ -227,18 +224,7 @@ CREATE TABLE IF NOT EXISTS delivery_order (
     CONSTRAINT fk_delivery_recipient FOREIGN KEY (recipient_id) REFERENCES recipient (recipient_id)
 ) ENGINE=InnoDB;
 
--- ASSOCIATIVE ENTITY  delivery_order <-> bin   (inbound: which bins an order collects, and how much from each)
-CREATE TABLE IF NOT EXISTS delivery_bin (
-    delivery_id INT UNSIGNED NOT NULL,
-    bin_id      INT UNSIGNED NOT NULL,
-    liters      DECIMAL(8,2) NOT NULL,                     -- the oil to move from this bin on this order
-    PRIMARY KEY (delivery_id, bin_id),
-    KEY ix_delivery_bin_bin (bin_id),
-    CONSTRAINT fk_dbin_delivery FOREIGN KEY (delivery_id) REFERENCES delivery_order (delivery_id) ON DELETE CASCADE,
-    CONSTRAINT fk_dbin_bin      FOREIGN KEY (bin_id)      REFERENCES bin (bin_id)
-) ENGINE=InnoDB;
-
--- ASSOCIATIVE ENTITY  delivery_order <-> batch   (outbound: which released batches an order delivers)
+-- ASSOCIATIVE ENTITY  delivery_order <-> batch   (which released batches an order delivers)
 CREATE TABLE IF NOT EXISTS delivery_batch (
     delivery_id INT UNSIGNED NOT NULL,
     batch_id    INT UNSIGNED NOT NULL,
@@ -252,18 +238,20 @@ CREATE TABLE IF NOT EXISTS delivery_batch (
 /* ---------- Operator portal: sources, tests, team inbox, activity ---------- */
 
 -- ASSOCIATIVE ENTITY  batch <-> pickup_request
--- A batch is made from many collections, and the oil of one collection can be split across batches, so this is
--- many-to-many. `liters` is how much of that pickup went into that batch. It replaces both the old batch_source
--- table (bin litres, which were the same pickup litres added up) and pickup_batch_id (a one-batch pointer).
--- The source bins of a batch are found through the pickup (view v_batch_source), so they are never stored twice.
-CREATE TABLE IF NOT EXISTS batch_pickup (
-    batch_id  INT UNSIGNED NOT NULL,
-    pickup_id INT UNSIGNED NOT NULL,
-    liters    DECIMAL(8,2) NOT NULL,
-    PRIMARY KEY (batch_id, pickup_id),
-    KEY ix_batch_pickup_pickup (pickup_id),
-    CONSTRAINT fk_bp_batch  FOREIGN KEY (batch_id)  REFERENCES batch (batch_id) ON DELETE CASCADE,
-    CONSTRAINT fk_bp_pickup FOREIGN KEY (pickup_id) REFERENCES pickup_request (pickup_id)
+-- A batch only exists because of pickups: it is made from one or more of them, and one pickup can feed several batches
+-- (many-to-many). `liters` is how much of that pickup's oil went into that batch. A batch's litres are the sum of its rows (view v_batch).
+-- How much of a pickup is still unused is never stored: it is pickup_collected_volume minus the sum of its rows here
+-- (view v_pickup_remaining), so it falls by itself as batches are made. create_batch() refuses to take more than is left.
+-- The source bins of a batch are the bins of its pickups (view v_batch_source).
+CREATE TABLE IF NOT EXISTS batch_source (
+    batch_id  INT UNSIGNED  NOT NULL,
+    pickup_id INT UNSIGNED  NOT NULL,
+    liters    DECIMAL(8,2)  NOT NULL,                      -- litres of this pickup used by this batch
+    PRIMARY KEY (batch_id, pickup_id),                     -- a pickup is listed once per batch
+    KEY ix_source_pickup (pickup_id),
+    CONSTRAINT ck_source_liters CHECK (liters > 0),
+    CONSTRAINT fk_source_batch  FOREIGN KEY (batch_id)  REFERENCES batch (batch_id) ON DELETE CASCADE,
+    CONSTRAINT fk_source_pickup FOREIGN KEY (pickup_id) REFERENCES pickup_request (pickup_id)
 ) ENGINE=InnoDB;
 
 -- ASSOCIATIVE ENTITY  batch <-> batch_stage
@@ -281,52 +269,47 @@ CREATE TABLE IF NOT EXISTS batch_stage_log (
     CONSTRAINT fk_bsl_user  FOREIGN KEY (entered_by) REFERENCES user_credentials (credential_id)
 ) ENGINE=InnoDB;
 
--- One row per test. A feedstock test is created as 'pending' when a batch reaches FFA screening
--- and is filled in by the operator. The screening outcome is worked out in includes/tests.php.
--- One row per test, whatever its kind. What was measured lives in the table of that kind below, so no column is
--- empty just because it belongs to another kind of test. A feedstock test starts 'pending' (no feedstock_test row yet).
-CREATE TABLE IF NOT EXISTS test_result (
-    test_id             INT UNSIGNED NOT NULL AUTO_INCREMENT,
-    test_code           VARCHAR(13)  NOT NULL,             -- natural key, TEST-26-0001
-    batch_id            INT UNSIGNED NOT NULL,
-    stage               ENUM('feedstock','b100','blend') NOT NULL,
-    outcome             ENUM('pending','pass','acid_step','quarantine','fail') NOT NULL DEFAULT 'pending',   -- the screening decision made when it was saved
-    notes               VARCHAR(255) NULL,
-    entered_by          INT UNSIGNED NULL,                 -- NULL while pending
-    entered_at          DATETIME     NULL,
-    review_requested_at DATETIME     NULL,                 -- operator asked for a technical review
-    created_at          DATETIME     NOT NULL,
+-- TEST_RECORD: one lab result on one batch (one parameter, one value). Pass or fail is NOT stored: it is worked out from
+-- test_result, test_limit and limit_type (test_status_sql() in includes/testing.php), so a corrected limit or result can
+-- never leave a stale status behind. Operators and admins record them; advisers read them and add remarks.
+CREATE TABLE IF NOT EXISTS test_record (
+    test_id         INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    test_code       VARCHAR(11)  NOT NULL,                 -- natural key, TR-26-00001
+    tested_batch_id INT UNSIGNED NOT NULL,
+    test_category   ENUM('Feedstock','Biodiesel','Engine','Emissions') NOT NULL,
+    biodiesel_blend ENUM('B5','B10','B20','B100') NULL,    -- NULL for feedstock (and anything not run on a blend)
+    test_parameter  VARCHAR(80)  NOT NULL,                 -- picked from the admin's Testing Records Configuration (module not built yet)
+    test_result     DECIMAL(12,4) NOT NULL,
+    test_unit       VARCHAR(20)  NOT NULL,
+    test_limit      DECIMAL(12,4) NOT NULL,                -- from the test standard, or a custom value typed by the user
+    limit_unit      VARCHAR(20)  NOT NULL,
+    limit_type      ENUM('max','min') NOT NULL,            -- 'max': the result must not exceed the limit; 'min': must be at least the limit
+    test_method     VARCHAR(80)  NOT NULL,                 -- e.g. 'ASTM D93', 'AOCS Ca 5a-40'
+    test_standard   VARCHAR(40)  NOT NULL,                 -- e.g. 'ASTM D6751', 'EN 14214', or 'Custom'
+    attached_file   VARCHAR(255) NULL,                     -- path of an uploaded lab report (upload module not built yet)
+    created_by      INT UNSIGNED NOT NULL,                 -- the operator or admin who recorded it (user_credentials)
+    created_at      DATETIME     NOT NULL,
+    updated_at      DATETIME     NOT NULL,
     PRIMARY KEY (test_id),
     UNIQUE KEY uq_test_code (test_code),
-    KEY ix_test_batch (batch_id, stage),
-    CONSTRAINT fk_test_batch    FOREIGN KEY (batch_id)   REFERENCES batch (batch_id),
-    CONSTRAINT fk_test_operator FOREIGN KEY (entered_by) REFERENCES operator_accounts (credential_id)
+    KEY ix_test_batch (tested_batch_id),
+    KEY ix_test_filter (test_category, created_at),
+    CONSTRAINT fk_trec_batch   FOREIGN KEY (tested_batch_id) REFERENCES batch (batch_id),
+    CONSTRAINT fk_trec_creator FOREIGN KEY (created_by)      REFERENCES user_credentials (credential_id)
 ) ENGINE=InnoDB;
 
-CREATE TABLE IF NOT EXISTS feedstock_test (
-    test_id    INT UNSIGNED NOT NULL,
-    ffa_pct    DECIMAL(5,2) NOT NULL,                      -- free fatty acid, %
-    water_pct  DECIMAL(5,3) NULL,
-    acid_value DECIMAL(5,2) NULL,                          -- mg KOH/g (about 2 x FFA unless typed in)
-    visual     ENUM('clear','cloudy','dark') NULL,
-    PRIMARY KEY (test_id),
-    CONSTRAINT fk_feedstock_test FOREIGN KEY (test_id) REFERENCES test_result (test_id) ON DELETE CASCADE
-) ENGINE=InnoDB;
-
-CREATE TABLE IF NOT EXISTS b100_test (
-    test_id     INT UNSIGNED NOT NULL,
-    viscosity   DECIMAL(5,2) NOT NULL,                     -- mm2/s at 40 C
-    flash_point DECIMAL(5,1) NOT NULL,                     -- degrees C
-    PRIMARY KEY (test_id),
-    CONSTRAINT fk_b100_test FOREIGN KEY (test_id) REFERENCES test_result (test_id) ON DELETE CASCADE
-) ENGINE=InnoDB;
-
-CREATE TABLE IF NOT EXISTS blend_test (
-    test_id      INT UNSIGNED NOT NULL,
-    blend_target TINYINT UNSIGNED NOT NULL,                -- 33 means B33
-    blend_ratio  DECIMAL(5,2) NOT NULL,                    -- measured biodiesel share, %
-    PRIMARY KEY (test_id),
-    CONSTRAINT fk_blend_test FOREIGN KEY (test_id) REFERENCES test_result (test_id) ON DELETE CASCADE
+-- TEST_REMARK: the comments on a test record. Many per record, each with the account that wrote it (advisers, operators
+-- and admins can all comment). A comment is never edited, so it has no updated_at.
+CREATE TABLE IF NOT EXISTS test_remark (
+    remark_id  INT UNSIGNED  NOT NULL AUTO_INCREMENT,
+    test_id    INT UNSIGNED  NOT NULL,
+    author_id  INT UNSIGNED  NOT NULL,                     -- an adviser, operator or admin (user_credentials)
+    body       VARCHAR(1000) NOT NULL,
+    created_at DATETIME      NOT NULL,
+    PRIMARY KEY (remark_id),
+    KEY ix_remark_test (test_id, created_at),
+    CONSTRAINT fk_remark_test   FOREIGN KEY (test_id)   REFERENCES test_record (test_id),
+    CONSTRAINT fk_remark_author FOREIGN KEY (author_id) REFERENCES user_credentials (credential_id)
 ) ENGINE=InnoDB;
 
 -- The operators' shared inbox (bins, batches, tests, deliveries). 'ref' stops the same alert being created twice.
@@ -366,29 +349,28 @@ CREATE TABLE IF NOT EXISTS operator_activity (
 
 /* ---------- Views: put the split data back together for the pages ---------- */
 
--- A test with whatever was measured, one flat row (columns that do not apply to its kind are NULL).
-CREATE OR REPLACE VIEW v_test_detail AS
-SELECT t.*, f.ffa_pct, f.water_pct, f.acid_value, f.visual, b.viscosity, b.flash_point, bl.blend_target, bl.blend_ratio
-  FROM test_result t
-  LEFT JOIN feedstock_test f ON f.test_id = t.test_id
-  LEFT JOIN b100_test b      ON b.test_id = t.test_id
-  LEFT JOIN blend_test bl    ON bl.test_id = t.test_id;
+-- A batch with its litres, worked out from what went into it.
+CREATE OR REPLACE VIEW v_batch AS
+SELECT b.batch_id, b.batch_code, b.stage, b.created_by, b.created_at, b.updated_at,
+       COALESCE((SELECT SUM(s.liters) FROM batch_source s WHERE s.batch_id = b.batch_id), 0) AS liters
+  FROM batch b;
 
--- A batch's FFA is its latest entered feedstock test.
-CREATE OR REPLACE VIEW v_batch_ffa AS
-SELECT t.batch_id, f.ffa_pct
-  FROM test_result t JOIN feedstock_test f ON f.test_id = t.test_id
- WHERE t.test_id = (SELECT MAX(t2.test_id) FROM test_result t2 JOIN feedstock_test f2 ON f2.test_id = t2.test_id WHERE t2.batch_id = t.batch_id);
-
--- Source bins of a batch: its pickups added up per bin.
+-- Source bins of a batch: the bins of the pickups it was made from.
 CREATE OR REPLACE VIEW v_batch_source AS
-SELECT bp.batch_id, pr.pickup_bin_id AS bin_id, SUM(bp.liters) AS liters
-  FROM batch_pickup bp JOIN pickup_request pr ON pr.pickup_id = bp.pickup_id
- GROUP BY bp.batch_id, pr.pickup_bin_id;
+SELECT DISTINCT bs.batch_id, pr.pickup_bin_id AS bin_id
+  FROM batch_source bs JOIN pickup_request pr ON pr.pickup_id = bs.pickup_id;
 
 -- Litres of a delivery order: the sum of what it carries.
 CREATE OR REPLACE VIEW v_delivery_total AS
 SELECT d.delivery_id,
-       COALESCE((SELECT SUM(liters) FROM delivery_bin   WHERE delivery_id = d.delivery_id), 0) +
        COALESCE((SELECT SUM(liters) FROM delivery_batch WHERE delivery_id = d.delivery_id), 0) AS liters
   FROM delivery_order d;
+
+-- Oil of each collected pickup that is not in any batch yet.
+CREATE OR REPLACE VIEW v_pickup_remaining AS
+SELECT p.pickup_id, p.pickup_collected_volume AS collected,
+       COALESCE(SUM(bs.liters), 0) AS used,
+       p.pickup_collected_volume - COALESCE(SUM(bs.liters), 0) AS remaining
+  FROM pickup_request p LEFT JOIN batch_source bs ON bs.pickup_id = p.pickup_id
+ WHERE p.pickup_status = 'collected' AND p.pickup_collected_volume IS NOT NULL
+ GROUP BY p.pickup_id, p.pickup_collected_volume;

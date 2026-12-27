@@ -29,14 +29,39 @@ $shellActive = 'logistics';
   <div class="rw-head">
     <div>
       <h1>Logistics Operations</h1>
-      <p class="rw-sub">Inbound collections and outbound deliveries to pilot recipients. Shared live with the operators. <span class="live" id="live">Connecting…</span></p>
+      <p class="rw-sub" id="viewSub">Shared live with the operators. <span class="live" id="live">Connecting…</span></p>
     </div>
     <div class="rw-actions">
+      <div class="seg" id="viewSeg" role="group" aria-label="Logistics view">
+        <button type="button" data-view="pickups" class="on">Pickups</button><button type="button" data-view="deliveries">Deliveries</button>
+      </div>
       <button class="pill" id="exportBtn" type="button">Export</button>
-      <button class="pill solid" id="newOrder" type="button">+ New order</button>
+      <button class="pill solid" id="newPickup" type="button">Request pickup</button>
+      <button class="pill solid" id="newOrder" type="button" hidden>+ New order</button>
     </div>
   </div>
 
+  <div id="pickupView">
+  <section class="stats four" aria-label="Pickup summary">
+    <div class="stat"><span class="stat-label">Open pickups</span><b id="pkOpen">–</b><small id="pkOpenNote">&nbsp;</small></div>
+    <div class="stat"><span class="stat-label">Collected</span><b id="pkDone">–</b><small>This month</small></div>
+    <div class="stat"><span class="stat-label">Late</span><b id="pkLate">–</b><small>Open past the planned time</small></div>
+  </section>
+  <section class="card" aria-labelledby="pkTitle">
+    <div class="card-head"><h2 id="pkTitle">Pickup requests</h2>
+      <div class="seg" id="pkSeg" role="group" aria-label="Pickup status"><button type="button" data-pk="all" class="on">All</button><button type="button" data-pk="open">Open</button><button type="button" data-pk="late">Late</button><button type="button" data-pk="collected">Collected</button><button type="button" data-pk="cancelled">Cancelled</button></div>
+    </div>
+    <div class="table-wrap">
+      <table class="tbl" id="pickupTable">
+        <thead><tr><th>Pickup</th><th>Bin</th><th>Site</th><th>Requested</th><th>Planned for</th><th>Collected</th><th>Litres</th><th>Batch</th><th>Status</th><th></th></tr></thead>
+        <tbody id="pickupRows"><tr><td colspan="10" class="empty">Loading…</td></tr></tbody>
+      </table>
+    </div>
+    <p class="lg-note">A pickup is Late while it is still open after its planned time. It can still go en route and be collected, or be rescheduled or cancelled. Once collected, the oil goes into a batch, and only a Released batch is delivered.</p>
+  </section>
+  </div>
+
+  <div id="deliveryView" hidden>
   <section class="stats four" aria-label="Summary">
     <div class="stat"><span class="stat-label">Scheduled</span><b id="stScheduled">–</b><small id="stScheduledNote">&nbsp;</small></div>
     <div class="stat"><span class="stat-label">In transit</span><b id="stTransit">–</b><small id="stTransitNote">&nbsp;</small></div>
@@ -48,14 +73,14 @@ $shellActive = 'logistics';
     <section class="card" aria-labelledby="ordTitle">
       <div class="card-head">
         <h2 id="ordTitle">Delivery orders</h2>
-        <div class="seg" id="typeSeg" role="group" aria-label="Order type">
-          <button type="button" data-type="all" class="on">All</button><button type="button" data-type="inbound">Inbound</button><button type="button" data-type="outbound">Outbound</button>
+        <div class="seg" id="typeSeg" role="group" aria-label="Order status">
+          <button type="button" data-type="all" class="on">All</button><button type="button" data-type="scheduled">Scheduled</button><button type="button" data-type="in_transit">In transit</button><button type="button" data-type="delivered">Delivered</button>
         </div>
       </div>
       <div class="table-wrap">
         <table class="tbl" id="orderTable">
-          <thead><tr><th>Order</th><th>Type</th><th>Route</th><th>Batch / Bin</th><th>Date</th><th>Created by</th><th>Status</th></tr></thead>
-          <tbody id="orderRows"><tr><td colspan="7" class="empty">Loading…</td></tr></tbody>
+          <thead><tr><th>Order</th><th>Route</th><th>Batch</th><th>Date</th><th>Created by</th><th>Status</th></tr></thead>
+          <tbody id="orderRows"><tr><td colspan="6" class="empty">Loading…</td></tr></tbody>
         </table>
       </div>
       <p class="lg-note">Outbound deliveries go only to approved pilot recipients and are closed when the recipient confirms.</p>
@@ -68,6 +93,7 @@ $shellActive = 'logistics';
         <ul class="lg-release" id="releaseList"><li class="lg-empty">Loading…</li></ul>
       </section>
     </aside>
+  </div>
   </div>
 </main>
 

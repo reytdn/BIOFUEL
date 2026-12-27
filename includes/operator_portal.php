@@ -3,12 +3,13 @@ declare(strict_types=1);
 
 /**
  * Operator portal pages: team inbox, activity log, bin status, and the queries behind Bin Monitoring, Batch Records,
- * Testing Records, Logistics, Pickup history and Notifications. Logic that changes data is in operator.php and tests.php.
+ * Testing Records, Logistics, Pickup history and Notifications. Logic that changes data is in operator.php and testing.php.
  */
 
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/bins.php';
 require_once __DIR__ . '/codes.php';
+require_once __DIR__ . '/testing.php';
 
 /** Batch stage names in order, from the batch_stage table (read once per request). @return string[] */
 function batch_stages(): array
@@ -17,14 +18,10 @@ function batch_stages(): array
     return $stages ??= db()->query('SELECT stage_name FROM batch_stage ORDER BY stage_no')->fetchAll(PDO::FETCH_COLUMN);
 }
 
-/** The hub and the approved pilot recipients, from the recipient table. @return array{hub: string, pilot: string[]} */
+/** The approved pilot recipients of deliveries, from the recipient table. @return array{pilot: string[]} */
 function recipients_list(): array
 {
-    $rows = db()->query("SELECT recipient_name, recipient_type FROM recipient WHERE is_active = 1 ORDER BY recipient_id")->fetchAll();
-    return [
-        'hub'   => (string) (current(array_filter($rows, fn ($r) => $r['recipient_type'] === 'hub'))['recipient_name'] ?? 'Processing hub'),
-        'pilot' => array_values(array_column(array_filter($rows, fn ($r) => $r['recipient_type'] === 'pilot'), 'recipient_name')),
-    ];
+    return ['pilot' => db()->query('SELECT recipient_name FROM recipient WHERE is_active = 1 ORDER BY recipient_id')->fetchAll(PDO::FETCH_COLUMN)];
 }
 
 /* ---------- Small formatters ---------- */
@@ -182,32 +179,35 @@ function bin_today_series(int $binId): array
 
 /* ---------- Batches ---------- */
 
-function batch_test_label(?array $t): string
+/** "5 tests • 2 failing" for the Batch Records table. */
+function batch_test_label(int $tests, int $failing): string
 {
-    if (!$t) {
-        return 'Not started';
+    if ($tests === 0) {
+        return 'No tests yet';
     }
-    if ($t['stage'] === 'feedstock') {
-        return $t['outcome'] === 'pending' ? 'FFA pending' : 'FFA ' . fmt_trim((float) $t['ffa_pct']) . '%';
-    }
-    if ($t['stage'] === 'b100') {
-        return $t['outcome'] === 'pass' ? 'B100 passed' : 'B100 failed';
-    }
-    return $t['outcome'] === 'pass' ? 'B' . (int) $t['blend_target'] . ' verified' : 'Blend out of range';
+    return $tests . ' test' . ($tests === 1 ? '' : 's') . ($failing ? ' • ' . $failing . ' failing' : ' • all passing');
 }
 
 /** @return array<int, array> batches, newest first, with source bins and the latest test label */
 function batches_list(string $filter = 'all'): array
 {
     $pdo = db();
-    $rows = $pdo->query('SELECT batch_id, batch_code, liters, stage, created_at, updated_at FROM batch ORDER BY batch_id DESC')->fetchAll();
+    $rows = $pdo->query('SELECT batch_id, batch_code, liters, stage, created_at, updated_at FROM v_batch ORDER BY batch_id DESC')->fetchAll();
     $src = [];
     foreach ($pdo->query('SELECT s.batch_id, b.bin_code FROM v_batch_source s JOIN bin b ON b.bin_id = s.bin_id ORDER BY b.bin_code')->fetchAll() as $r) {
         $src[(int) $r['batch_id']][] = $r['bin_code'];
     }
-    $last = [];
-    foreach ($pdo->query('SELECT t.* FROM v_test_detail t JOIN (SELECT batch_id, MAX(test_id) m FROM test_result GROUP BY batch_id) x ON x.m = t.test_id')->fetchAll() as $t) {
-        $last[(int) $t['batch_id']] = $t;
+    // Tests per batch, and how many of the latest results fail (a re-test replaces the earlier attempt).
+    $counts = [];
+    $status = test_status_sql('t');
+    foreach ($pdo->query(
+        "SELECT t.tested_batch_id AS batch_id, COUNT(*) AS n, SUM($status = 'fail') AS failing
+           FROM test_record t
+          WHERE NOT EXISTS (SELECT 1 FROM test_record x WHERE x.tested_batch_id = t.tested_batch_id AND x.test_category = t.test_category
+                              AND x.biodiesel_blend <=> t.biodiesel_blend AND x.test_parameter = t.test_parameter AND x.test_id > t.test_id)
+          GROUP BY t.tested_batch_id"
+    )->fetchAll() as $r) {
+        $counts[(int) $r['batch_id']] = [(int) $r['n'], (int) $r['failing']];
     }
     $released = count(batch_stages()) - 1;
     $out = [];
@@ -219,7 +219,7 @@ function batches_list(string $filter = 'all'): array
         $out[] = [
             'id' => $id, 'code' => $r['batch_code'], 'liters' => (float) $r['liters'], 'stage' => (int) $r['stage'],
             'stage_name' => batch_stages()[(int) $r['stage']], 'created_at' => $r['created_at'], 'updated_at' => $r['updated_at'],
-            'bins' => $src[$id] ?? [], 'test_label' => batch_test_label($last[$id] ?? null), 'released' => $isReleased,
+            'bins' => $src[$id] ?? [], 'test_label' => batch_test_label(...($counts[$id] ?? [0, 0])), 'released' => $isReleased,
         ];
     }
     return $out;
@@ -236,7 +236,7 @@ function pipeline_counts(): array
 
 function find_batch(string $code): ?array
 {
-    $s = db()->prepare('SELECT * FROM batch WHERE batch_code = ?');
+    $s = db()->prepare('SELECT * FROM v_batch WHERE batch_code = ?');
     $s->execute([$code]);
     return $s->fetch() ?: null;
 }
@@ -266,82 +266,104 @@ function log_batch_stage(int $batchId, int $stage, ?int $userId): void
 }
 
 /**
- * Collected oil that is not in a batch yet, per pickup: what the pickup took out minus what batch_pickup already gave to batches.
- * @return array<int, array{pickup_id:int, bin_id:int, bin_code:string, location_name:string, remaining:float}>
+ * What the New batch form needs: the code the next batch will get (only a preview, the real one is taken when it is saved),
+ * today's date and the collected pickups that still have oil to put in a batch, newest first.
  */
-function unbatched_pickups(bool $lock = false, array $binCodes = []): array
+function new_batch_form_data(): array
 {
-    $sql = "SELECT p.pickup_id, b.bin_id, b.bin_code, l.location_name, p.pickup_collected_volume - COALESCE(u.used, 0) AS remaining
-              FROM pickup_request p
-              JOIN bin b ON b.bin_id = p.pickup_bin_id JOIN location l ON l.location_id = b.location_id
-              LEFT JOIN (SELECT pickup_id, SUM(liters) AS used FROM batch_pickup GROUP BY pickup_id) u ON u.pickup_id = p.pickup_id
-             WHERE p.pickup_status = 'collected' AND p.pickup_collected_volume - COALESCE(u.used, 0) > 0.004";
-    if ($binCodes) {
-        $sql .= ' AND b.bin_code IN (' . implode(',', array_fill(0, count($binCodes), '?')) . ')';
-    }
-    $s = db()->prepare($sql . ' ORDER BY b.bin_code, p.pickup_id' . ($lock ? ' FOR UPDATE' : ''));
-    $s->execute($binCodes);
-    return array_map(fn ($r) => ['pickup_id' => (int) $r['pickup_id'], 'bin_id' => (int) $r['bin_id'], 'bin_code' => $r['bin_code'],
-                                 'location_name' => $r['location_name'], 'remaining' => round((float) $r['remaining'], 2)], $s->fetchAll());
-}
-
-/** Bins that have collected oil which is not in a batch yet: the choices on the New batch form. */
-function bins_with_unbatched_oil(): array
-{
-    $out = [];
-    foreach (unbatched_pickups() as $p) {
-        $out[$p['bin_code']] ??= ['bin_code' => $p['bin_code'], 'location_name' => $p['location_name'], 'liters' => 0.0];
-        $out[$p['bin_code']]['liters'] = round($out[$p['bin_code']]['liters'] + $p['remaining'], 1);
-    }
-    return array_values($out);
+    $pdo = db();
+    $s = $pdo->prepare("SELECT last_number FROM code_counters WHERE counter_key = 'UCO' AND year_code = ?");
+    $s->execute([date('y')]);
+    // Only pickups with oil left: collected volume minus what earlier batches already took (v_pickup_remaining).
+    $pickups = array_map(fn ($r) => [
+        'id'           => (int) $r['pickup_id'],
+        'code'         => $r['pickup_code'],
+        'bin_code'     => $r['bin_code'],
+        'liters'       => (float) $r['collected'],
+        'remaining'    => (float) $r['remaining'],
+        'collected_at' => $r['pickup_collected_time'],
+    ], $pdo->query(
+        "SELECT p.pickup_id, p.pickup_code, p.pickup_collected_time, b.bin_code, r.collected, r.remaining
+           FROM v_pickup_remaining r JOIN pickup_request p ON p.pickup_id = r.pickup_id JOIN bin b ON b.bin_id = p.pickup_bin_id
+          WHERE r.remaining > 0 AND p.pickup_collected_time IS NOT NULL
+          ORDER BY p.pickup_collected_time DESC, p.pickup_id DESC LIMIT 50"
+    )->fetchAll());
+    return [
+        'pickups'         => $pickups,
+        'next_batch_code' => sprintf('UCO-%s-%04d', date('y'), (int) $s->fetchColumn() + 1),
+        'today'           => date('Y-m-d'),
+    ];
 }
 
 /* ---------- Tests ---------- */
 
-function tests_list(string $filter = 'all'): array
+/** Test records, newest first, with the batch, who recorded each and how many remarks it has. $category: '' = all. */
+function tests_list(string $category = ''): array
 {
-    $sql = 'SELECT t.*, b.batch_code, b.stage AS batch_stage FROM v_test_detail t JOIN batch b ON b.batch_id = t.batch_id';
+    $sql = 'SELECT t.*, b.batch_code, ' . test_status_sql('t') . " AS status,
+                   (SELECT COUNT(*) FROM test_remark r WHERE r.test_id = t.test_id) AS remark_count
+              FROM test_record t JOIN batch b ON b.batch_id = t.tested_batch_id";
     $args = [];
-    if (isset(TEST_STAGES[$filter])) {
-        $sql .= ' WHERE t.stage = ?';
-        $args[] = $filter;
+    if ($category !== '' && in_array($category, TEST_CATEGORIES, true)) {
+        $sql .= ' WHERE t.test_category = ?';
+        $args[] = $category;
     }
-    $s = db()->prepare($sql . ' ORDER BY t.test_id DESC');
+    $s = db()->prepare($sql . ' ORDER BY t.created_at DESC, t.test_id DESC');
     $s->execute($args);
     return $s->fetchAll();
 }
 
 function find_test(string $code): ?array
 {
-    $s = db()->prepare('SELECT t.*, b.batch_code, b.liters AS batch_liters, b.stage AS batch_stage, b.created_at AS batch_created, o.first_name, o.last_name
-                          FROM v_test_detail t JOIN batch b ON b.batch_id = t.batch_id LEFT JOIN operator_accounts o ON o.credential_id = t.entered_by
-                         WHERE t.test_code = ?');
+    $s = db()->prepare('SELECT t.*, b.batch_code, b.liters AS batch_liters, b.stage AS batch_stage, b.created_at AS batch_created, ' . test_status_sql('t') . " AS status,
+                               COALESCE(CONCAT(o.first_name, ' ', o.last_name), CONCAT(a.first_name, ' ', a.last_name)) AS tested_by
+                          FROM test_record t JOIN v_batch b ON b.batch_id = t.tested_batch_id
+                          LEFT JOIN operator_accounts o ON o.credential_id = t.created_by LEFT JOIN admin_accounts a ON a.credential_id = t.created_by
+                         WHERE t.test_code = ?");
     $s->execute([$code]);
     return $s->fetch() ?: null;
+}
+
+/** "1.45 %" from a DECIMAL string and its unit. */
+function test_value(string $v, string $unit): string
+{
+    return trim_decimal($v) . ($unit !== '' ? ' ' . $unit : '');
+}
+
+/** "≤ 2 %" or "≥ 93 °C": the limit of a test record. */
+function test_limit_text(array $t): string
+{
+    return ($t['limit_type'] === 'min' ? '≥ ' : '≤ ') . test_value($t['test_limit'], $t['limit_unit']);
+}
+
+/** The remarks on a test record, oldest first, with who wrote each. */
+function test_remarks(int $testId): array
+{
+    $s = db()->prepare(
+        "SELECT r.remark_id, r.body, r.created_at, u.access_level AS role,
+                COALESCE(CONCAT(ad.first_name, ' ', ad.last_name), CONCAT(op.first_name, ' ', op.last_name), CONCAT(am.first_name, ' ', am.last_name), 'Unknown') AS author
+           FROM test_remark r JOIN user_credentials u ON u.credential_id = r.author_id
+           LEFT JOIN adviser_accounts ad ON ad.credential_id = r.author_id LEFT JOIN operator_accounts op ON op.credential_id = r.author_id LEFT JOIN admin_accounts am ON am.credential_id = r.author_id
+          WHERE r.test_id = ? ORDER BY r.created_at, r.remark_id"
+    );
+    $s->execute([$testId]);
+    return $s->fetchAll();
 }
 
 /* ---------- Deliveries ---------- */
 
 function order_route(array $d): string
 {
-    if ($d['order_type'] === 'inbound') {
-        return ($d['bin_location'] ?? 'Collection site') . ' to hub';
-    }
     return 'Hub to ' . strtolower($d['destination']);
 }
 
 /**
  * The delivery order SELECT shared by the operator pages, the dashboard and the admin Logistics page.
- * What an order carries comes from the associative tables: bins from delivery_bin, batches from delivery_batch.
- * bin_code / batch_code / bin_location are comma lists (an order can carry several), liters is the sum of its lines.
+ * The batches an order carries come from delivery_batch: batch_code is a comma list, liters the sum of its lines.
  */
 function order_select_sql(): string
 {
     return "SELECT d.*, r.recipient_name AS destination, t.liters,
-                   (SELECT GROUP_CONCAT(b.bin_code ORDER BY b.bin_code SEPARATOR ', ')
-                      FROM delivery_bin x JOIN bin b ON b.bin_id = x.bin_id WHERE x.delivery_id = d.delivery_id) AS bin_code,
-                   (SELECT GROUP_CONCAT(DISTINCT l.location_name ORDER BY l.location_name SEPARATOR ', ')
-                      FROM delivery_bin x JOIN bin b ON b.bin_id = x.bin_id JOIN location l ON l.location_id = b.location_id WHERE x.delivery_id = d.delivery_id) AS bin_location,
                    (SELECT GROUP_CONCAT(ba.batch_code ORDER BY ba.batch_code SEPARATOR ', ')
                       FROM delivery_batch x JOIN batch ba ON ba.batch_id = x.batch_id WHERE x.delivery_id = d.delivery_id) AS batch_code,
                    c.access_level AS creator_role,
@@ -357,27 +379,19 @@ function orders_list(string $filter = 'all'): array
 {
     $sql  = order_select_sql();
     $args = [];
-    if ($filter === 'inbound' || $filter === 'outbound') {
-        $sql .= ' WHERE d.order_type = ?';
+    if (in_array($filter, ['scheduled', 'in_transit', 'delivered'], true)) {
+        $sql .= ' WHERE d.status = ?';
         $args[] = $filter;
     }
     $s = db()->prepare($sql . ' ORDER BY d.scheduled_date DESC, d.delivery_id DESC');
     $s->execute($args);
-    return array_map(fn ($d) => $d + ['route' => order_route($d), 'ref' => $d['bin_code'] ?? $d['batch_code'] ?? '—'], $s->fetchAll());
+    return array_map(fn ($d) => $d + ['route' => order_route($d), 'ref' => $d['batch_code'] ?? '—'], $s->fetchAll());
 }
 
 /** The batches an order carries (delivery_batch), with the litres each one has on that order. */
 function order_batches(int $deliveryId): array
 {
     $s = db()->prepare('SELECT ba.batch_code, ba.stage, x.liters FROM delivery_batch x JOIN batch ba ON ba.batch_id = x.batch_id WHERE x.delivery_id = ? ORDER BY ba.batch_code');
-    $s->execute([$deliveryId]);
-    return $s->fetchAll();
-}
-
-/** The bins an order collects from (delivery_bin), with the litres taken from each. */
-function order_bins(int $deliveryId): array
-{
-    $s = db()->prepare('SELECT b.bin_code, l.location_name, x.liters FROM delivery_bin x JOIN bin b ON b.bin_id = x.bin_id JOIN location l ON l.location_id = b.location_id WHERE x.delivery_id = ? ORDER BY b.bin_code');
     $s->execute([$deliveryId]);
     return $s->fetchAll();
 }
@@ -400,7 +414,7 @@ function pickups_list(string $binCode = 'all'): array
 {
     $sql = "SELECT p.pickup_code, b.bin_code, l.location_name, p.pickup_collected_time, p.pickup_note,
                    p.pickup_collected_weight AS kg,
-                   (SELECT GROUP_CONCAT(ba.batch_code ORDER BY ba.batch_code SEPARATOR ', ') FROM batch_pickup bp JOIN batch ba ON ba.batch_id = bp.batch_id WHERE bp.pickup_id = p.pickup_id) AS batch_code
+                   (SELECT GROUP_CONCAT(ba.batch_code ORDER BY ba.batch_code SEPARATOR ', ') FROM batch_source bs JOIN batch ba ON ba.batch_id = bs.batch_id WHERE bs.pickup_id = p.pickup_id) AS batch_code
               FROM pickup_request p JOIN bin b ON b.bin_id = p.pickup_bin_id JOIN location l ON l.location_id = b.location_id
               WHERE p.pickup_status = 'collected'";
     $args = [];
@@ -411,6 +425,44 @@ function pickups_list(string $binCode = 'all'): array
     $s = db()->prepare($sql . ' ORDER BY p.pickup_collected_time DESC, p.pickup_id DESC');
     $s->execute($args);
     return $s->fetchAll();
+}
+
+/** Codes of the bins that already have an open (scheduled or en route) pickup request. */
+function open_pickup_bins(): array
+{
+    return db()->query("SELECT DISTINCT b.bin_code FROM pickup_request p JOIN bin b ON b.bin_id = p.pickup_bin_id WHERE p.pickup_status IN ('scheduled','en_route')")->fetchAll(PDO::FETCH_COLUMN);
+}
+
+/** Pickup status labels: [text, pill class]. "Late" is not a status, see pickup_requests(). */
+const PICKUP_STATUS = ['scheduled' => ['Scheduled', 'warn'], 'en_route' => ['En route', ''], 'collected' => ['Collected', ''], 'cancelled' => ['Cancelled', 'muted']];
+
+/**
+ * Every pickup request, whatever its status, for the Logistics > Pickups view (pickups_list above is only the collected ones).
+ * $status: 'all', 'open' (scheduled + en route), 'late', 'collected' or 'cancelled'.
+ * is_late: still open after the planned time (no collection on or before it). It is worked out here from the dates and is
+ * never stored, so rescheduling an open pickup stops it being late. collected_late: it was collected after the planned time.
+ */
+function pickup_requests(string $status = 'all'): array
+{
+    $now = now_sql();
+    $sql = "SELECT p.pickup_code, p.pickup_status, p.pickup_priority, b.bin_code, l.location_name, p.pickup_requested_at, p.pickup_scheduled_time,
+                   p.pickup_enroute_time, p.pickup_collected_time, p.pickup_collected_volume AS liters, p.pickup_load_volume AS load_liters,
+                   (p.pickup_status IN ('scheduled','en_route') AND p.pickup_scheduled_time < ?) AS is_late,
+                   (p.pickup_status = 'collected' AND p.pickup_collected_time > p.pickup_scheduled_time) AS collected_late,
+                   (SELECT GROUP_CONCAT(ba.batch_code ORDER BY ba.batch_code SEPARATOR ', ') FROM batch_source bs JOIN batch ba ON ba.batch_id = bs.batch_id WHERE bs.pickup_id = p.pickup_id) AS batch_code
+              FROM pickup_request p JOIN bin b ON b.bin_id = p.pickup_bin_id JOIN location l ON l.location_id = b.location_id";
+    $args = [$now];
+    if ($status === 'open') {
+        $sql .= " WHERE p.pickup_status IN ('scheduled','en_route')";
+    } elseif ($status === 'late') {
+        $sql .= " WHERE p.pickup_status IN ('scheduled','en_route') AND p.pickup_scheduled_time < ?";
+        $args[] = $now;
+    } elseif (in_array($status, ['collected', 'cancelled'], true)) {
+        $sql .= " WHERE p.pickup_status = '" . $status . "'";
+    }
+    $s = db()->prepare($sql . " ORDER BY (p.pickup_status IN ('scheduled','en_route')) DESC, p.pickup_scheduled_time DESC, p.pickup_id DESC");
+    $s->execute($args);
+    return array_map(fn ($r) => $r + ['late' => (bool) ($r['is_late'] ?? false)], $s->fetchAll());
 }
 
 function activity_list(int $operatorId, string $kind = 'all'): array

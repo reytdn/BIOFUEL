@@ -11,7 +11,8 @@
   const when = (s) => (s ? new Date(String(s).replace(' ', 'T')).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
   const toast = (m) => window.BioLoop?.toast(m);
   const STATUS = { scheduled: 'Scheduled', in_transit: 'In transit', delivered: 'Delivered' };
-  const S = { type: 'all', data: null, json: '', timer: null };
+  const PSTATUS = { scheduled: 'Scheduled', en_route: 'En route', collected: 'Collected', cancelled: 'Cancelled' };
+  const S = { type: 'all', view: 'pickups', pk: 'all', data: null, json: '', timer: null };
 
   async function api(path, body, background = false) {
     const headers = {};
@@ -43,7 +44,26 @@
     toast(r.message); done?.(); await load();
   }
 
+  function showView() {
+    const p = S.view === 'pickups';
+    $('#pickupView').hidden = !p; $('#deliveryView').hidden = p;
+    $('#newPickup').hidden = !p; $('#newOrder').hidden = p;
+    document.querySelectorAll('#viewSeg button').forEach((b) => b.classList.toggle('on', b.dataset.view === S.view));
+    $('#viewSub').firstChild.textContent = p ? 'Collections from the bins: requested, planned and collected. Shared live with the operators. ' : 'Deliveries of released UCO batches to pilot recipients. Shared live with the operators. ';
+  }
+
+  function renderPickups() {
+    const d = S.data; const ps = d.pickup_stats;
+    $('#pkOpen').textContent = ps.open; $('#pkOpenNote').textContent = ps.next ? `${ps.next.split(' • ')[0]} • ${when(ps.next.split(' • ')[1])}` : 'Nothing scheduled';
+    $('#pkDone').textContent = ps.collected_month; $('#pkLate').textContent = ps.late;
+    const rows = d.pickups.filter((r) => S.pk === 'all' || (S.pk === 'open' ? ['scheduled', 'en_route'].includes(r.status) : S.pk === 'late' ? r.late : r.status === S.pk));
+    const dash = '<span class="muted">—</span>';
+    $('#pickupRows').innerHTML = rows.map((r) => `<tr><td class="code">${esc(r.code)}</td><td>${esc(r.bin)}</td><td>${esc(r.site)}</td><td>${when(r.requested)}</td><td>${when(r.planned)}</td><td>${r.collected ? when(r.collected) : dash}</td><td>${r.liters !== null ? `${n(r.liters)} L` : dash}</td><td>${r.batch ? esc(r.batch) : (r.status === 'collected' ? 'Not in a batch yet' : dash)}</td><td><span class="status ${esc(r.status)}">${PSTATUS[r.status]}</span>${r.late || r.collected_late ? ' <span class="status late">Late</span>' : ''}</td><td class="pk-actions">${['scheduled', 'en_route'].includes(r.status) ? `${r.status === 'scheduled' ? `<button type="button" class="mini" data-pkact="enroute" data-code="${esc(r.code)}">En route</button>` : ''}<button type="button" class="mini" data-pkact="reschedule" data-code="${esc(r.code)}">Reschedule</button><button type="button" class="mini" data-pkact="cancel" data-code="${esc(r.code)}">Cancel</button>` : ''}</td></tr>`).join('')
+      || '<tr><td colspan="10" class="empty">No pickups here yet.</td></tr>';
+  }
+
   function render() {
+    renderPickups(); showView();
     const d = S.data; const st = d.stats;
     $('#stScheduled').textContent = st.scheduled;
     $('#stScheduledNote').textContent = st.next ? `${st.next} • ${day(st.next_date)}` : 'Nothing scheduled';
@@ -53,9 +73,9 @@
     $('#stDelivered').textContent = st.delivered_month;
     $('#stRelease').textContent = st.awaiting_release;
 
-    const rows = d.orders.filter((o) => S.type === 'all' || o.type === S.type);
-    $('#orderRows').innerHTML = rows.map((o) => `<tr data-code="${esc(o.code)}"><td class="code">${esc(o.code)}</td><td>${o.type === 'inbound' ? 'Inbound' : 'Outbound'}</td><td>${esc(o.route)}</td><td>${esc(o.ref)}</td><td>${day(o.date)}</td><td>${esc(o.created_by)}</td><td><span class="status ${esc(o.status)}">${STATUS[o.status]}</span></td></tr>`).join('')
-      || '<tr><td colspan="7" class="empty">No delivery orders yet.</td></tr>';
+    const rows = d.orders.filter((o) => S.type === 'all' || o.status === S.type);
+    $('#orderRows').innerHTML = rows.map((o) => `<tr data-code="${esc(o.code)}"><td class="code">${esc(o.code)}</td><td>${esc(o.route)}</td><td>${esc(o.ref)}</td><td>${day(o.date)}</td><td>${esc(o.created_by)}</td><td><span class="status ${esc(o.status)}">${STATUS[o.status]}</span></td></tr>`).join('')
+      || '<tr><td colspan="6" class="empty">No delivery orders yet.</td></tr>';
 
     $('#releaseList').innerHTML = d.awaiting.map((b) => `<li><span><b>${esc(b.code)}</b><small>${n(b.liters)} L • ${esc(b.test)}${b.bins.length ? ` • ${esc(b.bins.join(', '))}` : ''}</small></span><button type="button" class="mini" data-release="${b.id}">Release</button></li>`).join('')
       || '<li class="lg-empty">No batch is waiting for release.</li>';
@@ -72,26 +92,17 @@
 
   function newOrder() {
     const d = S.data;
-    open(`<h2 id="rwDialogTitle">Create delivery order</h2><p class="hint">Operators see it straight away.</p>
+    open(`<h2 id="rwDialogTitle">Create delivery order</h2><p class="hint">Delivers a released batch to a pilot recipient. Operators see it straight away.</p>
       <form novalidate>
-        <div class="seg-radio"><label><input type="radio" name="type" value="inbound" checked>Inbound</label><label><input type="radio" name="type" value="outbound">Outbound</label></div>
-        <div class="field"><label id="refLabel" for="ref">Bin</label><select id="ref" name="reference"></select></div>
-        <div class="field"><label for="dest">Destination</label><select id="dest" name="destination"></select></div>
+        <div class="field"><label for="ref">Released batch</label><select id="ref" name="reference"></select></div>
+        <div class="field"><label for="dest">Recipient</label><select id="dest" name="destination"></select></div>
         <div class="field"><label for="date">Date</label><input id="date" name="date" type="date" min="${esc(d.today)}" value="${esc(d.today)}" required></div>
         <p class="error" role="alert" hidden style="color:var(--red)"></p>
         <div class="dlg-actions"><button type="button" class="pill" data-close>Cancel</button><button type="submit" class="pill solid">Create order</button></div>
       </form>`);
     const form = $('form', dialog);
-    const type = () => form.elements.type.value;
-    const sync = () => {
-      const inb = type() === 'inbound';
-      $('#refLabel').textContent = inb ? 'Bin' : 'Released batch';
-      form.elements.reference.innerHTML = inb ? d.bins.map((b) => opt(b.code, `${b.code} • ${b.location}`)).join('') : (d.released.map((b) => opt(b.code, `${b.code} • ${n(b.liters)} L`)).join('') || opt('', 'No released batch yet'));
-      form.elements.destination.innerHTML = inb ? opt(d.hub, d.hub) : d.recipients.map((r) => opt(r, r)).join('');
-      form.elements.destination.disabled = inb;
-    };
-    form.addEventListener('change', (e) => { if (e.target.name === 'type') sync(); });
-    sync();
+    form.elements.reference.innerHTML = d.released.map((b) => opt(b.code, `${b.code} • ${n(b.liters)} L`)).join('') || opt('', 'No released batch yet');
+    form.elements.destination.innerHTML = d.recipients.map((r) => opt(r, r)).join('');
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const v = Object.fromEntries(new FormData(form)); const err = $('.error', form);
@@ -99,18 +110,63 @@
     });
   }
 
+  function newPickup() {
+    const d = S.data; const dt = new Date(); dt.setHours(17, 0, 0, 0); if (dt <= new Date()) { dt.setDate(dt.getDate() + 1); dt.setHours(9, 0, 0, 0); }
+    const local = (x) => new Date(x.getTime() - x.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    open(`<h2 id="rwDialogTitle">Request pickup</h2><p class="hint">Operators see it straight away and log the collection.</p>
+      <form novalidate>
+        <div class="field"><label for="pkBin">Bin</label><select id="pkBin" name="bin_code">${d.bins.map((b) => `<option value="${esc(b.code)}" ${b.open ? 'disabled' : ''}>${esc(b.code)} • ${esc(b.location)}${b.open ? ' (open request)' : ''}</option>`).join('')}</select>${d.bins.every((b) => b.open) ? '<small class="hint">Every bin already has an open pickup request.</small>' : ''}</div>
+        <div class="field"><label for="pkPri">Priority level</label><select id="pkPri" name="priority"><option value="standard">Standard</option><option value="high">High</option><option value="urgent">Urgent</option></select></div>
+        <div class="field"><label for="pkWhen">Preferred collection time</label><input id="pkWhen" name="scheduled_time" type="datetime-local" min="${local(new Date())}" value="${local(dt)}" required></div>
+        <div class="field"><label for="pkNote">Instructions (optional)</label><textarea id="pkNote" name="instructions" rows="3" maxlength="500" placeholder="Access gate details or container handling preferences..."></textarea></div>
+        <p class="error" role="alert" hidden style="color:var(--red)"></p>
+        <div class="dlg-actions"><button type="button" class="pill" data-close>Cancel</button><button type="submit" class="pill solid">Request pickup</button></div>
+      </form>`);
+    const form = $('form', dialog);
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault(); const err = $('.error', form);
+      try {
+        const v = Object.fromEntries(new FormData(form));
+        const r = await api('../pickup_request.php', v); toast(`${r.pickup_code} requested.`); close(); await load();
+      } catch (x) { err.textContent = x.message; err.hidden = false; }
+    });
+  }
+
+  function pickupAction(kind, code) {
+    const r = S.data.pickups.find((x) => x.code === code); if (!r) return;
+    const fail = (x) => { const e = $('.error', dialog); e.textContent = x.message; e.hidden = false; };
+    if (kind === 'enroute') { act({ action: 'pickup_enroute', pickup_code: code }).catch((x) => toast(x.message)); return; }
+    if (kind === 'cancel') {
+      open(`<h2 id="rwDialogTitle">Cancel ${esc(code)}</h2><p class="hint">This closes the request. ${esc(r.bin)} can then get a new one. It stays in the list as Cancelled.</p>
+        <p class="error" role="alert" hidden style="color:var(--red)"></p>
+        <div class="dlg-actions"><button type="button" class="pill" data-close>Keep it</button><button type="button" class="pill solid" id="pkGo">Cancel request</button></div>`);
+      $('#pkGo').addEventListener('click', () => act({ action: 'pickup_cancel', pickup_code: code }, close).catch(fail));
+      return;
+    }
+    const local = (x) => new Date(x.getTime() - x.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    open(`<h2 id="rwDialogTitle">Reschedule ${esc(code)}</h2><p class="hint">A late pickup stops being late once its planned time is in the future.</p>
+      <form novalidate>
+        <div class="field"><label for="rsWhen">New planned time</label><input id="rsWhen" name="scheduled_time" type="datetime-local" min="${local(new Date())}" value="${esc(String(r.planned).replace(' ', 'T').slice(0, 16))}" required></div>
+        <div class="field"><label for="rsPri">Priority level</label><select id="rsPri" name="priority">${['standard', 'high', 'urgent'].map((p) => opt(p, p[0].toUpperCase() + p.slice(1), p === r.priority)).join('')}</select></div>
+        <p class="error" role="alert" hidden style="color:var(--red)"></p>
+        <div class="dlg-actions"><button type="button" class="pill" data-close>Cancel</button><button type="submit" class="pill solid">Reschedule</button></div>
+      </form>`);
+    const form = $('form', dialog);
+    form.addEventListener('submit', (e) => { e.preventDefault(); act({ action: 'pickup_reschedule', pickup_code: code, ...Object.fromEntries(new FormData(form)) }, close).catch(fail); });
+  }
+
   function detail(code) {
     const o = S.data.orders.find((x) => x.code === code); if (!o) return;
-    const out = o.type === 'outbound'; const st = o.status;
-    const btn = { scheduled: 'Mark in transit', in_transit: out ? 'Record recipient confirmation' : 'Mark delivered' }[st];
+    const st = o.status;
+    const btn = { scheduled: 'Mark in transit', in_transit: 'Record recipient confirmation' }[st];
     const cls = (i) => (['scheduled', 'in_transit', 'delivered'].indexOf(st) > i ? 'done' : ['scheduled', 'in_transit', 'delivered'].indexOf(st) === i ? 'now' : '');
-    open(`<h2 id="rwDialogTitle">${esc(o.code)} <span class="status ${esc(st)}">${STATUS[st]}</span></h2><p class="hint">${out ? 'Outbound' : 'Inbound'} • ${esc(o.route)}</p>
+    open(`<h2 id="rwDialogTitle">${esc(o.code)} <span class="status ${esc(st)}">${STATUS[st]}</span></h2><p class="hint">${esc(o.route)}</p>
       <ol class="lg-steps">
         <li class="${st === 'scheduled' ? 'now' : 'done'}"><span>Scheduled<small>${day(o.date)} • Created by ${esc(o.created_by)}</small></span></li>
         <li class="${cls(1) === 'done' ? 'done' : cls(1)}"><span>In transit<small>${o.in_transit_at ? when(o.in_transit_at) : 'Not left yet'}</small></span></li>
-        <li class="${st === 'delivered' ? 'done' : ''}"><span>${out ? 'Recipient confirmed' : 'Delivered to hub'}<small>${o.delivered_at ? when(o.delivered_at) : 'Waiting'}</small></span></li>
+        <li class="${st === 'delivered' ? 'done' : ''}"><span>Recipient confirmed<small>${o.delivered_at ? when(o.delivered_at) : 'Waiting'}</small></span></li>
       </ol>
-      <dl class="lg-facts"><div><dt>${out ? 'Batch' : 'Bin'}</dt><dd>${esc(o.ref)}</dd></div><div><dt>Volume</dt><dd>${n(o.liters)} L</dd></div></dl>
+      <dl class="lg-facts"><div><dt>Batch</dt><dd>${esc(o.ref)}</dd></div><div><dt>Volume</dt><dd>${n(o.liters)} L</dd></div></dl>
       <p class="error" role="alert" hidden style="color:var(--red)"></p>
       <div class="dlg-actions"><button type="button" class="pill" data-close>Close</button>${btn ? `<button type="button" class="pill solid" id="advance">${btn}</button>` : ''}</div>`);
     $('#advance')?.addEventListener('click', async () => {
@@ -122,15 +178,22 @@
     const rel = e.target.closest('[data-release]');
     if (rel) { rel.disabled = true; try { await act({ action: 'batch_release', id: Number(rel.dataset.release) }); } catch (x) { toast(x.message); rel.disabled = false; } return; }
     const row = e.target.closest('#orderRows tr[data-code]'); if (row) detail(row.dataset.code);
+    const pa = e.target.closest('[data-pkact]');
+    if (pa) { pickupAction(pa.dataset.pkact, pa.dataset.code); return; }
+    const vs = e.target.closest('#viewSeg [data-view]');
+    if (vs) { S.view = vs.dataset.view; showView(); return; }
+    const pks = e.target.closest('#pkSeg [data-pk]');
+    if (pks) { S.pk = pks.dataset.pk; document.querySelectorAll('#pkSeg button').forEach((b) => b.classList.toggle('on', b === pks)); if (S.data) renderPickups(); return; }
     const seg = e.target.closest('#typeSeg [data-type]');
     if (seg) { S.type = seg.dataset.type; document.querySelectorAll('#typeSeg button').forEach((b) => b.classList.toggle('on', b === seg)); if (S.data) render(); }
   });
   $('#newOrder').addEventListener('click', () => S.data && newOrder());
+  $('#newPickup').addEventListener('click', () => S.data && newPickup());
   $('#exportBtn').addEventListener('click', () => {
-    const t = $('#orderTable'); const cell = (c) => `"${c.textContent.replace(/\s+/g, ' ').trim().replace(/"/g, '""')}"`;
+    const p = S.view === 'pickups'; const t = p ? $('#pickupTable') : $('#orderTable'); const cell = (c) => `"${c.textContent.replace(/\s+/g, ' ').trim().replace(/"/g, '""')}"`;
     const rows = [...t.querySelectorAll('tr')].filter((r) => !r.querySelector('.empty')).map((r) => [...r.children].map(cell).join(','));
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([`\ufeff${rows.join('\r\n')}`], { type: 'text/csv;charset=utf-8' }));
-    a.download = `delivery-orders-${new Date().toISOString().slice(0, 10)}.csv`; a.click(); URL.revokeObjectURL(a.href); toast('Export downloaded.');
+    a.download = `${p ? 'pickups' : 'delivery-orders'}-${new Date().toISOString().slice(0, 10)}.csv`; a.click(); URL.revokeObjectURL(a.href); toast('Export downloaded.');
   });
 
   load();

@@ -5,10 +5,8 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/donor.php';
 require_once __DIR__ . '/sensor.php';
-require_once __DIR__ . '/tests.php';
+require_once __DIR__ . '/testing.php';
 require_once __DIR__ . '/operator_portal.php';
-
-const FFA_STAGE    = 2; // a batch cannot leave this stage without a test result
 
 function operator_state(): array
 {
@@ -35,16 +33,14 @@ function operator_state(): array
         'code'    => $r['batch_code'],
         'liters'  => (float) $r['liters'],
         'stage'   => (int) $r['stage'],
-        'ffa_pct' => $r['ffa_pct'] === null ? null : (float) $r['ffa_pct'],
         'updated_at' => $r['updated_at'],
-    ], $pdo->query('SELECT b.batch_id, b.batch_code, b.liters, b.stage, v.ffa_pct, b.updated_at FROM batch b LEFT JOIN v_batch_ffa v ON v.batch_id = b.batch_id ORDER BY b.batch_id DESC')->fetchAll());
+    ], $pdo->query('SELECT batch_id, batch_code, liters, stage, updated_at FROM v_batch ORDER BY batch_id DESC')->fetchAll());
 
     $s = $pdo->prepare(order_select_sql() . ' WHERE d.status <> \'delivered\' OR d.delivered_at >= ? ORDER BY d.scheduled_date, d.delivery_id');
     $s->execute([date('Y-m-d 00:00:00')]);
     $deliveries = array_map(fn ($r) => [
         'id'          => (int) $r['delivery_id'],
         'code'        => $r['delivery_code'],
-        'type'        => $r['order_type'],
         'destination' => $r['destination'],
         'route'       => order_route($r),
         'liters'      => (float) $r['liters'],
@@ -52,9 +48,7 @@ function operator_state(): array
         'date'        => $r['scheduled_date'],
     ], $s->fetchAll());
 
-    $waiting = $pdo->query(
-        "SELECT t.test_code, b.batch_code FROM test_result t JOIN batch b ON b.batch_id = t.batch_id WHERE t.outcome = 'pending' ORDER BY t.test_id"
-    )->fetchAll();
+    $failing = failing_tests(20);   // the latest result of each test that is outside its limit
 
     $s = $pdo->prepare("SELECT COUNT(*) FROM pickup_request WHERE pickup_status = 'collected' AND pickup_collected_time >= ?");
     $s->execute([date('Y-m-d 00:00:00')]);
@@ -64,14 +58,12 @@ function operator_state(): array
         'pending'        => $pending,
         'batches'        => $batches,
         'stages'         => batch_stages(),
-        'ffa_stage'      => FFA_STAGE,
         'deliveries'     => $deliveries,
         'pickups_today'  => (int) $s->fetchColumn(),
-        'tests_pending'  => array_map(fn ($t) => ['code' => $t['test_code'], 'batch' => $t['batch_code']], $waiting),
+        'tests_failing'  => array_map(fn ($t) => ['code' => $t['test_code'], 'batch' => $t['batch_code'], 'parameter' => $t['test_parameter']], $failing),
         'can_release'    => OPERATOR_CAN_RELEASE,
-        'today'          => date('Y-m-d'),
         'server_time'    => now_sql(),
-    ];
+    ] + new_batch_form_data();
 }
 
 /**
@@ -224,14 +216,26 @@ function review_deposit(int $operatorId, int $entryId, bool $approve, int $depos
  * Empties a bin. If the bin has an open pickup request (scheduled or en route) that request is completed;
  * otherwise a new pickup_request is recorded already collected. Either way it ends up in pickup_request.
  * $weightKg is what the operator weighed; blank means everything the bin holds (litres x 0.915).
+ * $emptied: true (default) = the bin was emptied, its level goes to 0. false = a partial pickup: only the collected litres
+ * leave the bin and the rest stays (level - collected). The pickup always records the litres actually collected.
  */
-function log_pickup(int $operatorId, string $binCode, ?float $weightKg = null, string $note = ''): string
+function log_pickup(int $operatorId, string $binCode, ?float $weightKg = null, string $note = '', string $pickupCode = '', bool $emptied = true): string
 {
     $note = trim($note);
     if (mb_strlen($note) > 255) {
         throw new ApiError('The note can be up to 255 characters.', 422);
     }
-    return in_transaction(function (PDO $pdo) use ($operatorId, $binCode, $weightKg, $note) {
+    return in_transaction(function (PDO $pdo) use ($operatorId, $binCode, $weightKg, $note, $pickupCode, $emptied) {
+        $targetId = 0;
+        if ($pickupCode !== '') {   // completing one specific request (the row's Log pickup button): its bin decides the bin
+            $q = $pdo->prepare("SELECT p.pickup_id, b.bin_code FROM pickup_request p JOIN bin b ON b.bin_id = p.pickup_bin_id WHERE p.pickup_code = ? AND p.pickup_status IN ('scheduled', 'en_route')");
+            $q->execute([$pickupCode]);
+            if (!($t = $q->fetch())) {
+                throw new ApiError($pickupCode . ' is not an open pickup request.', 409);
+            }
+            $targetId = (int) $t['pickup_id'];
+            $binCode  = $t['bin_code'];
+        }
         $s = $pdo->prepare('SELECT bin_id, bin_current_volume, bin_capacity FROM bin WHERE bin_code = ? FOR UPDATE');
         $s->execute([$binCode]);
         $bin = $s->fetch();
@@ -247,6 +251,10 @@ function log_pickup(int $operatorId, string $binCode, ?float $weightKg = null, s
         if ($weightKg !== null && ($weightKg <= 0 || $weightKg > $maxKg)) {
             throw new ApiError("Collected weight must be more than 0 and at most {$maxKg} kg.", 422);
         }
+        $holdsKg = round($volume * LITERS_TO_KG, 2);
+        if (!$emptied && $weightKg !== null && $weightKg > $holdsKg + 0.01) {   // a partial pickup cannot take more than the bin holds
+            throw new ApiError("{$binCode} holds only {$holdsKg} kg. Take less, or tick that the bin was emptied.", 422);
+        }
         $kg = $weightKg !== null ? round($weightKg, 2) : round($volume * LITERS_TO_KG, 2);
         if ($weightKg !== null) {
             $volume = round($kg / LITERS_TO_KG, 2);   // keep litres and kg consistent: the batch uses litres
@@ -255,7 +263,7 @@ function log_pickup(int $operatorId, string $binCode, ?float $weightKg = null, s
         $now = now_sql();
         $s = $pdo->prepare(
             "SELECT pickup_id, pickup_code FROM pickup_request
-              WHERE pickup_bin_id = ? AND pickup_status IN ('scheduled', 'en_route')
+              WHERE pickup_bin_id = ? AND pickup_status IN ('scheduled', 'en_route')" . ($targetId ? ' AND pickup_id = ' . $targetId : '') . "
               ORDER BY pickup_scheduled_time, pickup_id LIMIT 1 FOR UPDATE"
         );
         $s->execute([$binId]);
@@ -277,47 +285,150 @@ function log_pickup(int $operatorId, string $binCode, ?float $weightKg = null, s
             )->execute([$code, $binId, $operatorId, (float) $bin['bin_current_volume'], $now, $now, $now, $operatorId, $volume, $note ?: null]);
         }
 
-        $pdo->prepare('UPDATE bin SET bin_current_volume = 0, bin_marked_full = 0 WHERE bin_id = ?')->execute([$binId]);
-        log_activity($operatorId, 'pickups', 'Logged pickup ' . $code, sprintf('%s • %.1f kg', $binCode, $kg));
-        return sprintf('%s logged: %.1f kg collected from %s.', $code, $kg, $binCode);
+        // Emptied: the level goes to 0. Partial: the collected litres leave and the rest stays in the bin. The manual "full" flag
+        // is cleared once the level is back under the near-capacity mark.
+        $left = $emptied ? 0.0 : max(0.0, round((float) $bin['bin_current_volume'] - $volume, 2));
+        $pdo->prepare('UPDATE bin SET bin_current_volume = ?, bin_marked_full = IF(? / bin_capacity * 100 < ?, 0, bin_marked_full) WHERE bin_id = ?')
+            ->execute([$left, $left, BIN_NEAR_CAPACITY_PCT, $binId]);
+        log_activity($operatorId, 'pickups', 'Logged pickup ' . $code, sprintf('%s • %.1f kg%s', $binCode, $kg, $left > 0 ? sprintf(' (%.1f L left in the bin)', $left) : ''));
+        return sprintf('%s logged: %.1f kg collected from %s.%s', $code, $kg, $binCode, $left > 0 ? sprintf(' %.1f L stays in the bin.', $left) : '');
     });
 }
 
 /**
- * Creates a batch. $binCodes are bins whose collected, not-yet-batched pickups go into it (the volume is their total);
- * with no bins chosen the operator types the volume.
+ * Moves an OPEN pickup request along. $action: 'enroute' (scheduled -> en route), 'reschedule' (new planned time and,
+ * optionally, priority) or 'cancel' (closes it). A pickup is "late" when it is still open after its planned time: that is
+ * worked out from the dates (see pickup_requests), never stored, and rescheduling moves the planned time so it stops being late.
+ * Admins and operators can all do this. Completing it is log_pickup (operators only: they collect the oil).
  */
-function create_batch(int $operatorId, ?float $liters, array $binCodes = []): string
+function update_pickup(int $userId, string $code, string $action, array $in = []): string
 {
-    return in_transaction(function (PDO $pdo) use ($operatorId, $liters, $binCodes) {
-        $binCodes = array_values(array_unique(array_filter(array_map('strval', $binCodes))));
-        $lines    = [];   // pickup_id => litres that go into this batch (batch_pickup)
-        $bySource = [];   // bin_code => litres, for the activity text
-        if ($binCodes) {
-            foreach (unbatched_pickups(true, $binCodes) as $p) {
-                $lines[$p['pickup_id']] = $p['remaining'];
-                $bySource[$p['bin_code']] = ($bySource[$p['bin_code']] ?? 0) + $p['remaining'];
-            }
-            if (!$lines) {
-                throw new ApiError('Those bins have no collected oil waiting for a batch. Log a pickup first.', 409);
-            }
-            $liters = round(array_sum($lines), 2);
+    return in_transaction(function (PDO $pdo) use ($userId, $code, $action, $in) {
+        $s = $pdo->prepare('SELECT p.pickup_id, p.pickup_status, p.pickup_scheduled_time, b.bin_code FROM pickup_request p JOIN bin b ON b.bin_id = p.pickup_bin_id WHERE p.pickup_code = ? FOR UPDATE');
+        $s->execute([$code]);
+        $p = $s->fetch();
+        if (!$p) {
+            throw new ApiError('Pickup not found.', 404);
         }
-        if ($liters === null || $liters < 1 || $liters > 10000) {
-            throw new ApiError('Volume must be from 1 to 10000 L.', 422);
+        if (!in_array($p['pickup_status'], ['scheduled', 'en_route'], true)) {
+            throw new ApiError($code . ' is already ' . ($p['pickup_status'] === 'collected' ? 'collected' : 'closed') . '.', 409);
         }
+        $id = (int) $p['pickup_id'];
+        $now = now_sql();
+        switch ($action) {
+            case 'enroute':
+                if ($p['pickup_status'] !== 'scheduled') {
+                    throw new ApiError($code . ' is already on its way.', 409);
+                }
+                $pdo->prepare("UPDATE pickup_request SET pickup_status = 'en_route', pickup_enroute_time = ? WHERE pickup_id = ?")->execute([$now, $id]);
+                $msg = $code . ' is on its way.'; $log = 'Marked en route';
+                break;
+            case 'reschedule':
+                $raw = (string) ($in['scheduled_time'] ?? '');
+                $dt  = DateTimeImmutable::createFromFormat('!Y-m-d\TH:i', $raw);
+                if (!$dt || $dt->format('Y-m-d\TH:i') !== $raw) {
+                    throw new ApiError('Choose a valid date and time.', 422);
+                }
+                if ($dt < new DateTimeImmutable('-5 minutes')) {
+                    throw new ApiError('The new time is in the past.', 422);
+                }
+                $priority = (string) ($in['priority'] ?? '');
+                if ($priority !== '' && !in_array($priority, ['standard', 'high', 'urgent'], true)) {
+                    throw new ApiError('Priority must be standard, high or urgent.', 422);
+                }
+                $pdo->prepare('UPDATE pickup_request SET pickup_scheduled_time = ?, pickup_priority = COALESCE(NULLIF(?, \'\'), pickup_priority) WHERE pickup_id = ?')
+                    ->execute([$dt->format('Y-m-d H:i:s'), $priority, $id]);
+                $msg = $code . ' rescheduled to ' . $dt->format('M j, g:i A') . '.'; $log = 'Rescheduled to ' . $dt->format('M j, g:i A');
+                break;
+            case 'cancel':
+                $pdo->prepare("UPDATE pickup_request SET pickup_status = 'cancelled' WHERE pickup_id = ?")->execute([$id]);
+                $msg = $code . ' cancelled.'; $log = 'Cancelled';
+                break;
+            default:
+                throw new ApiError('Unknown pickup action.', 422);
+        }
+        notify_team('bins', $code . ' ' . strtolower($log), $p['bin_code'] . ' • ' . $msg, 'pickup-' . $action . ':' . $code . ':' . time());
+        log_activity($userId, 'pickups', $log . ' ' . $code, $p['bin_code']);
+        return $msg;
+    });
+}
 
-        $code = sequence_code($pdo, 'UCO', 4);
-        $now  = now_sql();
-        $pdo->prepare('INSERT INTO batch (batch_code, liters, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
-            ->execute([$code, $liters, $operatorId, $now, $now]);
+/**
+ * Creates a batch from one or more collected pickups (batch_source). $sources is a list of ['pickup_id' => n, 'liters' => x]:
+ * how much of each pickup goes into the batch. The batch's starting UCO is the sum of those litres, and a pickup cannot give
+ * more than it has left (collected volume minus what earlier batches took). $date is the day the oil was converted; it
+ * becomes the batch's created_at, with the current time of day. The batch starts at Intake.
+ */
+function create_batch(int $operatorId, string $date, array $sources): string
+{
+    $take = [];   // pickup id => litres
+    foreach ($sources as $src) {
+        $pid = (int) ($src['pickup_id'] ?? 0);
+        $lit = $src['liters'] ?? null;
+        if ($pid <= 0 || !is_numeric($lit) || (float) $lit <= 0 || (float) $lit > 100000) {
+            throw new ApiError('Enter the litres taken from each linked pickup.', 422);
+        }
+        if (isset($take[$pid])) {
+            throw new ApiError('Each linked pickup can only be chosen once.', 422);
+        }
+        $take[$pid] = round((float) $lit, 2);
+    }
+    if (!$take || count($take) > 10) {
+        throw new ApiError('Choose between 1 and 10 linked pickups.', 422);
+    }
+    $d = DateTime::createFromFormat('!Y-m-d', $date);
+    if (!$d || $d->format('Y-m-d') !== $date) {
+        throw new ApiError('Enter a valid conversion date.', 422);
+    }
+    if ($date > date('Y-m-d')) {
+        throw new ApiError('The conversion date cannot be in the future.', 422);
+    }
+    return in_transaction(function (PDO $pdo) use ($operatorId, $date, $take) {
+        $ids = array_keys($take);
+        $in  = implode(',', array_fill(0, count($ids), '?'));
+        // FOR UPDATE: two operators making batches from the same pickup at once must not both take the same oil.
+        $s = $pdo->prepare("SELECT p.pickup_id, p.pickup_code, p.pickup_status, p.pickup_collected_time, p.pickup_collected_volume, b.bin_code
+                              FROM pickup_request p JOIN bin b ON b.bin_id = p.pickup_bin_id WHERE p.pickup_id IN ($in) FOR UPDATE");
+        $s->execute($ids);
+        $found = [];
+        foreach ($s->fetchAll() as $p) {
+            $found[(int) $p['pickup_id']] = $p;
+        }
+        if (count($found) !== count($ids)) {
+            throw new ApiError('One of the linked pickups no longer exists.', 422);
+        }
+        $u = $pdo->prepare("SELECT pickup_id, SUM(liters) FROM batch_source WHERE pickup_id IN ($in) GROUP BY pickup_id");
+        $u->execute($ids);
+        $used = $u->fetchAll(PDO::FETCH_KEY_PAIR);
+        foreach ($take as $pid => $lit) {
+            $p = $found[$pid];
+            if ($p['pickup_status'] !== 'collected' || $p['pickup_collected_volume'] === null) {
+                throw new ApiError($p['pickup_code'] . ' has not been collected yet.', 422);
+            }
+            if ($date < substr((string) $p['pickup_collected_time'], 0, 10)) {
+                throw new ApiError('The conversion date cannot be before ' . $p['pickup_code'] . ' was collected.', 422);
+            }
+            $left = round((float) $p['pickup_collected_volume'] - (float) ($used[$pid] ?? 0), 2);
+            if ($lit > $left + 0.0001) {
+                throw new ApiError(sprintf('%s only has %s L left (%s L collected). Take %s L or less.', $p['pickup_code'],
+                    rtrim(rtrim(number_format($left, 2, '.', ''), '0'), '.'), rtrim(rtrim(number_format((float) $p['pickup_collected_volume'], 2, '.', ''), '0'), '.'),
+                    rtrim(rtrim(number_format($left, 2, '.', ''), '0'), '.')), 422);
+            }
+        }
+        $liters = round(array_sum($take), 2);
+        $now    = now_sql();
+        $at     = $date . ' ' . date('H:i:s');
+        $code   = sequence_code($pdo, 'UCO', 4);
+        $pdo->prepare('INSERT INTO batch (batch_code, created_by, created_at, updated_at) VALUES (?, ?, ?, ?)')
+            ->execute([$code, $operatorId, $at, $now]);
         $batchId = (int) $pdo->lastInsertId();
-        $link = $pdo->prepare('INSERT INTO batch_pickup (batch_id, pickup_id, liters) VALUES (?, ?, ?)');
-        foreach ($lines as $pickupId => $l) {
-            $link->execute([$batchId, $pickupId, $l]);
+        $link = $pdo->prepare('INSERT INTO batch_source (batch_id, pickup_id, liters) VALUES (?, ?, ?)');
+        foreach ($take as $pid => $lit) {
+            $link->execute([$batchId, $pid, $lit]);
         }
         log_batch_stage($batchId, 0, $operatorId);
-        log_activity($operatorId, 'batches', 'Created ' . $code, sprintf('%s%.1f L of UCO', $bySource ? implode(', ', array_keys($bySource)) . ' • ' : '', $liters));
+        $bins = implode(', ', array_unique(array_map(fn ($p) => $p['bin_code'], $found)));
+        log_activity($operatorId, 'batches', 'Created ' . $code, sprintf('%s • %.1f L of UCO', $bins, $liters));
         notify_team('batches', $code . ' created', sprintf('%.1f L of used cooking oil is at intake.', $liters), 'batch-new:' . $code);
         return $code . ' created.';
     });
@@ -341,26 +452,11 @@ function advance_batch(int $batchId, int $expected, int $operatorId = 0): string
         if ($stage >= $last) {
             throw new ApiError('This batch is already released.', 409);
         }
-        if ($stage === FFA_STAGE) {
-            $q = $pdo->prepare('SELECT ffa_pct FROM v_batch_ffa WHERE batch_id = ?');
-            $q->execute([$batchId]);
-            if ($q->fetchColumn() === false) {
-                throw new ApiError('Enter the FFA titration result first.', 409);
-            }
-            $q = $pdo->prepare("SELECT outcome FROM test_result WHERE batch_id = ? AND stage = 'feedstock' ORDER BY test_id DESC LIMIT 1");
-            $q->execute([$batchId]);
-            if ($q->fetchColumn() === 'quarantine') {
-                throw new ApiError('This batch is quarantined. Ask the Admin before moving it on.', 409);
-            }
-        }
         if ($stage === $last - 1 && !OPERATOR_CAN_RELEASE) {
             throw new ApiError('The Admin gives final approval before a batch is marked Released.', 403);
         }
         $pdo->prepare('UPDATE batch SET stage = stage + 1, updated_at = ? WHERE batch_id = ?')->execute([now_sql(), $batchId]);
         log_batch_stage($batchId, $stage + 1, $operatorId);
-        if ($stage + 1 === FFA_STAGE) {
-            ensure_pending_feedstock_test($pdo, $batchId);
-        }
         if ($operatorId) {
             log_activity($operatorId, 'batches', 'Moved ' . $b['batch_code'], 'To ' . batch_stages()[$stage + 1]);
         }
@@ -368,91 +464,64 @@ function advance_batch(int $batchId, int $expected, int $operatorId = 0): string
     });
 }
 
-/** The dashboard's quick FFA entry: a feedstock test with only the FFA value. */
-function save_ffa(int $batchId, float $ffa, int $operatorId = 0): string
+/** An operator (or an admin) records a lab result on a batch. See create_test_record() in testing.php for the fields. */
+function save_test_record(int $userId, array $in): string
 {
-    $pdo = db();
-    $s = $pdo->prepare('SELECT stage FROM batch WHERE batch_id = ?');
-    $s->execute([$batchId]);
-    if ((int) $s->fetchColumn() !== FFA_STAGE) {
-        throw new ApiError('A result can only be entered while the batch is in FFA screening.', 409);
+    $t = create_test_record($userId, $in);
+    $failed = $t['status'] === 'fail';
+    log_activity($userId, 'tests', 'Saved ' . $t['code'], sprintf('%s %s • linked to %s', $t['parameter'], $t['result'], $t['batch']));
+    if ($failed) {
+        notify_team('tests', $t['code'] . ': Fail', $t['batch'] . ' has a result outside its limit.', 'test-result:' . $t['code']);
     }
-    return record_test($operatorId, $batchId, 'feedstock', ['ffa' => $ffa]);
+    return $t['code'] . ' saved and linked to ' . $t['batch'] . '.' . ($failed ? ' It is outside its limit.' : '');
 }
 
 /**
- * Inbound: the oil of one or more bins goes to the hub (a delivery_bin line per bin).
- * Outbound: one or more Released batches go to an approved pilot recipient (a delivery_batch line per batch).
- * $reference is a bin or batch code, or a list of them. The route text on the pages is built from these lines.
+ * A delivery takes one or more Released batches to an approved pilot recipient (a delivery_batch line per batch).
+ * Collecting oil from a bin is not a delivery, that is a pickup. $reference is a batch code or a list of them.
  */
-function create_delivery(int $operatorId, string $type, string|array $reference, string $destination, string $date): string
+function create_delivery(int $operatorId, string|array $reference, string $destination, string $date): string
 {
-    return in_transaction(function (PDO $pdo) use ($operatorId, $type, $reference, $destination, $date) {
+    return in_transaction(function (PDO $pdo) use ($operatorId, $reference, $destination, $date) {
         $codes = array_values(array_unique(array_filter(array_map(fn ($c) => trim((string) $c), (array) $reference))));
         if (!$codes) {
-            throw new ApiError($type === 'inbound' ? 'Choose at least one bin.' : 'Choose at least one released batch.', 422);
+            throw new ApiError('Choose at least one released batch.', 422);
         }
-        $lines = [];   // [id, litres]
-        if ($type === 'inbound') {
-            foreach ($codes as $c) {
-                $s = $pdo->prepare('SELECT bin_id, bin_code, bin_current_volume FROM bin WHERE bin_code = ?');
-                $s->execute([strtoupper($c)]);
-                $bin = $s->fetch();
-                if (!$bin) {
-                    throw new ApiError('Choose a bin.', 422);
-                }
-                // The litres to move: what the latest pickup collected, else what the bin holds now.
-                $q = $pdo->prepare("SELECT pickup_collected_volume FROM pickup_request WHERE pickup_bin_id = ? AND pickup_status = 'collected' ORDER BY pickup_collected_time DESC, pickup_id DESC LIMIT 1");
-                $q->execute([(int) $bin['bin_id']]);
-                $l = (float) ($q->fetchColumn() ?: $bin['bin_current_volume']);
-                if ($l <= 0) {
-                    throw new ApiError($bin['bin_code'] . ' has no oil to collect.', 409);
-                }
-                $lines[] = [(int) $bin['bin_id'], $l];
+        $lines = [];   // [batch id, litres]
+        foreach ($codes as $c) {
+            $s = $pdo->prepare('SELECT batch_id, batch_code, liters, stage FROM v_batch WHERE batch_code = ?');
+            $s->execute([$c]);
+            $batch = $s->fetch();
+            if (!$batch) {
+                throw new ApiError('Choose a batch.', 422);
             }
-            $rec  = $pdo->query("SELECT recipient_id, recipient_name FROM recipient WHERE recipient_type = 'hub' AND is_active = 1 ORDER BY recipient_id LIMIT 1")->fetch();
-            $what = implode(', ', array_map('strtoupper', $codes));
-        } elseif ($type === 'outbound') {
-            foreach ($codes as $c) {
-                $s = $pdo->prepare('SELECT batch_id, batch_code, liters, stage FROM batch WHERE batch_code = ?');
-                $s->execute([$c]);
-                $batch = $s->fetch();
-                if (!$batch) {
-                    throw new ApiError('Choose a batch.', 422);
-                }
-                if ((int) $batch['stage'] !== count(batch_stages()) - 1) {
-                    throw new ApiError($batch['batch_code'] . ' is not released yet. Only released batches can be delivered.', 409);
-                }
-                $lines[] = [(int) $batch['batch_id'], (float) $batch['liters']];
+            if ((int) $batch['stage'] !== count(batch_stages()) - 1) {
+                throw new ApiError($batch['batch_code'] . ' is not released yet. Only released batches can be delivered.', 409);
             }
-            $q = $pdo->prepare("SELECT recipient_id, recipient_name FROM recipient WHERE recipient_name = ? AND recipient_type = 'pilot' AND is_active = 1");
-            $q->execute([$destination]);
-            if (!($rec = $q->fetch())) {
-                throw new ApiError('Outbound deliveries go only to approved pilot recipients.', 422);
-            }
-            $what = implode(', ', $codes);
-        } else {
-            throw new ApiError('Choose inbound or outbound.', 422);
+            $lines[] = [(int) $batch['batch_id'], (float) $batch['liters']];
+        }
+        $q = $pdo->prepare('SELECT recipient_id, recipient_name FROM recipient WHERE recipient_name = ? AND is_active = 1');
+        $q->execute([$destination]);
+        if (!($rec = $q->fetch())) {
+            throw new ApiError('Deliveries go only to approved pilot recipients.', 422);
         }
 
         $code = sequence_code($pdo, 'DEL', 4);
-        $pdo->prepare('INSERT INTO delivery_order (delivery_code, order_type, recipient_id, scheduled_date, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-            ->execute([$code, $type, (int) $rec['recipient_id'], $date, $operatorId, now_sql()]);
+        $pdo->prepare('INSERT INTO delivery_order (delivery_code, recipient_id, scheduled_date, created_by, created_at) VALUES (?, ?, ?, ?, ?)')
+            ->execute([$code, (int) $rec['recipient_id'], $date, $operatorId, now_sql()]);
         $deliveryId = (int) $pdo->lastInsertId();
-        $link = $pdo->prepare($type === 'inbound'
-            ? 'INSERT INTO delivery_bin (delivery_id, bin_id, liters) VALUES (?, ?, ?)'
-            : 'INSERT INTO delivery_batch (delivery_id, batch_id, liters) VALUES (?, ?, ?)');
+        $link = $pdo->prepare('INSERT INTO delivery_batch (delivery_id, batch_id, liters) VALUES (?, ?, ?)');
         foreach ($lines as [$id, $l]) {
             $link->execute([$deliveryId, $id, $l]);
         }
-        $destination = $rec['recipient_name'];
-        log_activity($operatorId, 'orders', 'Created ' . $code, $what . ($type === 'inbound' ? ' to hub' : ' to ' . strtolower($destination)));
-        notify_team('deliveries', $code . ' scheduled', ucfirst($type) . ': ' . $what . ($type === 'inbound' ? ' to the hub' : ' to ' . strtolower($destination)) . ' on ' . date('M j', strtotime($date)) . '.', 'del-new:' . $code);
+        $what = implode(', ', $codes);
+        log_activity($operatorId, 'orders', 'Created ' . $code, $what . ' to ' . strtolower($rec['recipient_name']));
+        notify_team('deliveries', $code . ' scheduled', $what . ' to ' . strtolower($rec['recipient_name']) . ' on ' . date('M j', strtotime($date)) . '.', 'del-new:' . $code);
         return $code . ' scheduled.';
     });
 }
 
-/** scheduled -> in_transit -> delivered (outbound: delivered = the recipient confirmed) */
+/** scheduled -> in_transit -> delivered (delivered = the recipient confirmed) */
 function advance_delivery(int $deliveryId, string $expected, int $operatorId = 0): string
 {
     $next = ['scheduled' => 'in_transit', 'in_transit' => 'delivered'][$expected] ?? null;
@@ -466,10 +535,10 @@ function advance_delivery(int $deliveryId, string $expected, int $operatorId = 0
     if ($s->rowCount() === 0) {
         throw new ApiError('This delivery was just updated.', 409);
     }
-    $s = $pdo->prepare('SELECT delivery_code, order_type FROM delivery_order WHERE delivery_id = ?');
+    $s = $pdo->prepare('SELECT delivery_code FROM delivery_order WHERE delivery_id = ?');
     $s->execute([$deliveryId]);
     $d = $s->fetch();
-    $msg = $d['order_type'] === 'outbound' && $next === 'delivered' ? ' confirmed by the recipient.' : ($next === 'delivered' ? ' delivered.' : ' is on the way.');
+    $msg = $next === 'delivered' ? ' confirmed by the recipient.' : ' is on the way.';
     notify_team('deliveries', $d['delivery_code'] . ($next === 'delivered' ? ' delivered' : ' is in transit'), trim($msg, '. ') . '.', 'del-' . $next . ':' . $d['delivery_code']);
     if ($operatorId) {
         log_activity($operatorId, 'orders', 'Updated ' . $d['delivery_code'], $next === 'delivered' ? 'Delivered' : 'In transit');
