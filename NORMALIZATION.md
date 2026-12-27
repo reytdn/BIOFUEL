@@ -35,6 +35,7 @@ What this removed (all were the same fact stored twice, or a many-to-many squeez
 - `pickup_request.pickup_batch_id` pointed a pickup at one batch only. Replaced by `batch_source`.
 - `delivery_order.bin_id` / `batch_id` were an "exactly one is filled" pair of columns. Replaced by `delivery_batch`. Delivery orders are now only for released batches going to pilot recipients: collecting oil from a bin is a pickup, so `delivery_bin`, `delivery_order.order_type` and the hub recipient were removed.
 - `delivery_order.liters` repeated the litres of the order's lines. It is now their sum (view `v_delivery_total`).
+- Batch profile (adviser Batch History and Reports): not a table. Source, starting UCO, dates, initial and post-lab FFA are read from `batch`, `batch_source`, `pickup_request` and `test_record`, and FAME conversion is calculated, so a `batch_profile` table would repeat them (a 1:1 copy of data that can drift). Only data with no home was added: `batch.feedstock_appearance`, `biodiesel_liters`, `glycerol_liters` (single-valued facts about the batch) and `batch_process_step` (one row per batch and reaction step; esterification is optional, so it is rows rather than empty columns).
 - `batch.stage` is kept as the batch's *current* stage (it is what the pages read and lock); the history is `batch_stage_log`.
 
 Existing database: run `database/migrate_associative.sql` once instead of re-importing. It copies the old links into the new tables. Then run `database/migrate_testing.sql` (3 stages, `batch_source`, `test_record`, `test_remark`).

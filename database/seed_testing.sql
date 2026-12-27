@@ -3,7 +3,7 @@
 -- Safe to re-run: nothing is added twice.
 --
 -- Results: 14 test records, 5 of them failing, across Feedstock, Biodiesel, Engine and Emissions, with 12 remarks on them
--- from the operator (who records the tests) and the adviser (who oversees them and gives instructions). All three batches are at Intake, so the product, engine and emissions rows
+-- from the operator (who records the tests) and the adviser (who oversees them and gives instructions). The batches are at Intake when this runs (seed_batch_profile.sql moves two on), so the product, engine and emissions rows
 -- are illustrative: nothing in the database ties a test to a stage.
 
 SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci;   -- the same collation as the tables, so codes built with @yy can be compared

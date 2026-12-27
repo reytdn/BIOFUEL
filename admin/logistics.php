@@ -53,8 +53,8 @@ $shellActive = 'logistics';
     </div>
     <div class="table-wrap">
       <table class="tbl" id="pickupTable">
-        <thead><tr><th>Pickup</th><th>Bin</th><th>Site</th><th>Requested</th><th>Planned for</th><th>Collected</th><th>Litres</th><th>Batch</th><th>Status</th><th></th></tr></thead>
-        <tbody id="pickupRows"><tr><td colspan="10" class="empty">Loading…</td></tr></tbody>
+        <thead><tr><th>Pickup</th><th>Planned for</th><th>Collected</th><th>Batch</th><th>Status</th><th></th></tr></thead>
+        <tbody id="pickupRows"><tr><td colspan="6" class="empty">Loading…</td></tr></tbody>
       </table>
     </div>
     <p class="lg-note">A pickup is Late while it is still open after its planned time. It can still go en route and be collected, or be rescheduled or cancelled. Once collected, the oil goes into a batch, and only a Released batch is delivered.</p>

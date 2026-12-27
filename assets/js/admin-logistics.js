@@ -58,8 +58,17 @@
     $('#pkDone').textContent = ps.collected_month; $('#pkLate').textContent = ps.late;
     const rows = d.pickups.filter((r) => S.pk === 'all' || (S.pk === 'open' ? ['scheduled', 'en_route'].includes(r.status) : S.pk === 'late' ? r.late : r.status === S.pk));
     const dash = '<span class="muted">—</span>';
-    $('#pickupRows').innerHTML = rows.map((r) => `<tr><td class="code">${esc(r.code)}</td><td>${esc(r.bin)}</td><td>${esc(r.site)}</td><td>${when(r.requested)}</td><td>${when(r.planned)}</td><td>${r.collected ? when(r.collected) : dash}</td><td>${r.liters !== null ? `${n(r.liters)} L` : dash}</td><td>${r.batch ? esc(r.batch) : (r.status === 'collected' ? 'Not in a batch yet' : dash)}</td><td><span class="status ${esc(r.status)}">${PSTATUS[r.status]}</span>${r.late || r.collected_late ? ' <span class="status late">Late</span>' : ''}</td><td class="pk-actions">${['scheduled', 'en_route'].includes(r.status) ? `${r.status === 'scheduled' ? `<button type="button" class="mini" data-pkact="enroute" data-code="${esc(r.code)}">En route</button>` : ''}<button type="button" class="mini" data-pkact="reschedule" data-code="${esc(r.code)}">Reschedule</button><button type="button" class="mini" data-pkact="cancel" data-code="${esc(r.code)}">Cancel</button>` : ''}</td></tr>`).join('')
-      || '<tr><td colspan="10" class="empty">No pickups here yet.</td></tr>';
+    $('#pickupRows').innerHTML = rows.map((r) => {
+      const open = ['scheduled', 'en_route'].includes(r.status);
+      const act = open ? `${r.status === 'scheduled' ? `<button type="button" class="mini" data-pkact="enroute" data-code="${esc(r.code)}">En route</button>` : ''}<button type="button" class="mini" data-pkact="reschedule" data-code="${esc(r.code)}">Reschedule</button><button type="button" class="mini" data-pkact="cancel" data-code="${esc(r.code)}">Cancel</button>` : '';
+      return `<tr><td><span class="code">${esc(r.code)}</span><small class="sub">${esc(r.bin)} • ${esc(r.site)}</small></td>
+        <td>${when(r.planned)}<small class="sub">Requested ${when(r.requested)}</small></td>
+        <td>${r.collected ? `${when(r.collected)}<small class="sub">${r.liters !== null ? `${n(r.liters)} L` : ''}</small>` : dash}</td>
+        <td>${r.batch ? esc(r.batch) : (r.status === 'collected' ? '<span class="muted">Not in a batch yet</span>' : dash)}</td>
+        <td><span class="pills"><span class="status ${esc(r.status)}">${PSTATUS[r.status]}</span>${r.late || r.collected_late ? '<span class="status late">Late</span>' : ''}</span></td>
+        <td class="pk-actions">${act}</td></tr>`;
+    }).join('')
+      || '<tr><td colspan="6" class="empty">No pickups here yet.</td></tr>';
   }
 
   function render() {

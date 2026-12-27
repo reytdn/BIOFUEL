@@ -62,7 +62,7 @@
     paint($('#detailBody'), `
       <div class="d-head">
         <span class="d-code">${esc(r.code)}</span>${tag(r.status)}
-        <span class="d-batch">BATCH ID: <b>${esc(r.batch)}</b></span>
+        <span class="d-batch">BATCH ID: <a class="batch-link" href="batch-history.php?batch=${encodeURIComponent(r.batch)}" title="Open in Batch History">${esc(r.batch)}</a></span>
       </div>
       <dl class="d-grid">
         <div><dt>Parameter</dt><dd>${esc(r.parameter)}</dd></div>

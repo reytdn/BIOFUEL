@@ -7,7 +7,6 @@
 .status.scheduled { background: #fff3c4; color: #8a6700; }
 .status.in_transit, .status.delivered { background: var(--green-100); color: var(--green-800); }
 .status.en_route, .status.collected { background: var(--green-100); color: var(--green-800); }
-.status.missed { background: var(--red-100); color: var(--red); }
 .rw-actions .seg { margin-right: 4px; }
 .lg-release { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 10px; }
 .lg-release li { display: flex; align-items: center; gap: 12px; padding: 12px 14px; background: #153a28; border-radius: 16px; }
@@ -30,4 +29,41 @@
 .status.cancelled { background: #eceeed; color: #6b726d; }
 .pk-actions { white-space: nowrap; text-align: right; }
 .pk-actions .mini { margin-left: 4px; }
-#pickupTable td:nth-child(1), #pickupTable td:nth-child(2) { white-space: nowrap; }
+
+/* ---- spacing clean-up ---- */
+.lg .rw-head { margin-bottom: 26px; gap: 16px 24px; }
+.lg .rw-actions { gap: 10px; flex-wrap: wrap; }
+.lg .stats { gap: 16px; margin-bottom: 24px; }
+.lg .stat { padding: 22px 24px; }
+.lg .card { padding: 26px 28px; }
+.lg .card-head { margin-bottom: 20px; gap: 12px 16px; flex-wrap: wrap; }
+.lg .table-wrap { overflow-x: auto; margin: 0 -4px; padding: 0 4px; }
+.lg .tbl th { padding: 0 20px 12px 0; white-space: nowrap; }
+.lg .tbl td { padding: 14px 20px 14px 0; vertical-align: middle; }
+.lg .tbl th:last-child, .lg .tbl td:last-child { padding-right: 0; }
+.sub { display: block; margin-top: 3px; font-size: 12px; color: var(--muted); font-weight: 500; }
+.pills { display: flex; flex-wrap: wrap; gap: 6px; }
+#pickupTable { min-width: 900px; }
+#pickupTable td { white-space: nowrap; }
+#pickupTable td:nth-child(1) { white-space: normal; min-width: 190px; }
+.pk-actions { max-width: 300px; }
+.pk-actions .mini { margin: 0 0 0 6px; }
+.lg-note { margin-top: 18px; line-height: 1.5; max-width: 80ch; }
+.lg .lg-release { margin-top: 16px; }
+@media (max-width: 900px) { .lg .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .lg .stats > .stat:last-child:nth-child(odd) { grid-column: 1 / -1; } }
+@media (max-width: 639px) {
+  .lg .rw-head { flex-direction: column; align-items: stretch; }
+  .lg .rw-actions { justify-content: flex-start; }
+  .lg .stats { gap: 12px; }
+  .lg .stat { padding: 16px; }
+  .lg .card { padding: 20px 16px; }
+  .lg .card-head { align-items: flex-start; }
+  .pk-actions { max-width: none; }
+}
+
+/* deliveries view: let the grid children shrink so the table scrolls inside its card */
+.lg .rw-grid { gap: 20px; }
+.lg .rw-grid > * { min-width: 0; }
+.lg #orderTable { min-width: 640px; }
+.lg #orderTable td { white-space: nowrap; }
+.lg .rule { padding: 24px 26px; }
