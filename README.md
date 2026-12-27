@@ -84,7 +84,7 @@ A fresh install uses the import order in "Set up".
 1. Copy the project folder into `htdocs` (XAMPP) or `www` (Laragon) as `bioloop`. Start Apache and MySQL.
    Requires PHP 8.0+ (`pdo_mysql`, `mbstring`) and MySQL 5.7+ / MariaDB 10.2+.
 2. phpMyAdmin > Import, **on a fresh database, in this order** (all in `database/`):
-   `schema.sql`, `auth.sql`, `portal.sql`, `donor_rewards_admin.sql`, `seed_admin.sql`, `seed.sql`, `seed_portal.sql`, `seed_operator.sql`, `seed_adviser.sql`, `seed_testing.sql`.
+   `schema.sql`, `auth.sql`, `portal.sql`, `donor_rewards_admin.sql`, `seed_admin.sql`, `seed.sql`, `seed_portal.sql`, `seed_operator.sql`, `seed_adviser.sql`, `seed_testing.sql`, `migrate_map.sql`.
    - **Upgrading from the earlier layout?** The keys changed (see Keys below), so drop the old `bioloop` database and
      import everything again. Existing data is not migrated; the seed files recreate the sample data.
    - **Already have a database from the previous version of this project?** Run `database/migrate_associative.sql` once
@@ -97,6 +97,9 @@ A fresh install uses the import order in "Set up".
      already has the sample data). **To get the current sample data on an existing development database:** `DROP DATABASE bioloop;`
      (this deletes everything in it) and import the whole list above again on a fresh one. To keep your data, run the upgrade scripts only:
      it updates the structure but adds no sample rows. `seed_testing.sql` alone can be re-run safely to (re)add the sample test records and remarks.
+   - **Maps:** `migrate_map.sql` comes last on a fresh install. Run it **once only**; a second run stops with a duplicate column error.
+   - **Keeping an existing database?** Back it up, finish the upgrade steps above, then run `migrate_test_history.sql` and `migrate_map.sql`.
+     A fresh install does not need `migrate_test_history.sql`: `portal.sql` already creates that table.
 3. Open http://localhost/bioloop/ (database settings are in `config/config.php`).
 
 ## Test accounts (development only, change or delete before real use)

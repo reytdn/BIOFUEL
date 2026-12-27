@@ -2,7 +2,7 @@
 
 Goal: every fact is stored in one place, so it cannot disagree with itself (no update, insert or delete anomalies).
 The schema was checked table by table against 1NF, 2NF and 3NF. Import order is unchanged:
-`schema`, `auth`, `portal`, `donor_rewards_admin`, `seed_admin`, `seed`, `seed_portal`, `seed_operator`, `seed_adviser`, `seed_testing`.
+`schema`, `auth`, `portal`, `donor_rewards_admin`, `seed_admin`, `seed`, `seed_portal`, `seed_operator`, `seed_adviser`, `seed_testing`, `migrate_map`.
 **Drop the `bioloop` database and import everything again** (tables and columns changed).
 
 ## What changed

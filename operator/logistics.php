@@ -92,4 +92,4 @@ $released = array_values(array_filter(batches_list('released'), fn ($b) => true)
 ?>
 <?= page_data(['page' => 'orders', 'released' => array_map(fn ($b) => ['code' => $b['code'], 'liters' => $b['liters']], $released), 'recipients' => recipients_list()['pilot'], 'today' => date('Y-m-d')]) ?>
 <?php endif; ?>
-<?php require __DIR__ . '/../includes/portal_bottom.php'; ?>
+<?php $scripts = array_merge($scripts ?? [], ['ops-map.js']); require __DIR__ . '/../includes/portal_bottom.php'; ?>

@@ -3,6 +3,8 @@
 (() => {
   'use strict';
 
+  // The admin page reuses this script and points it at its own endpoints.
+  const CFG = window.TESTING_CONFIG || { list: '../api/adviser/testing_records.php', remark: '../api/adviser/remark.php', login: '../login.php?role=adviser' };
   const $ = (sel, root = document) => root.querySelector(sel);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const meta = (name) => ($(`meta[name="${name}"]`) || {}).content || '';
@@ -58,6 +60,7 @@
   /* ---------- Detail panel ---------- */
   function renderDetail(r) {
     syncComposer(r);
+    document.dispatchEvent(new CustomEvent('record:shown', { detail: r || null }));
     if (!r) { paint($('#detailBody'), '<p class="detail-empty">Select a record to see its details.</p>'); return; }
     paint($('#detailBody'), `
       <div class="d-head">
@@ -126,12 +129,12 @@
     posting = true; updateComposer();
     const err = $('#remarkErr'); err.hidden = true;
     try {
-      const res = await fetch('../api/adviser/remark.php', {
+      const res = await fetch(CFG.remark, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': meta('csrf-token') },
         body: JSON.stringify({ test_id: id, body }),
       });
-      if (res.status === 401) { location.href = '../login.php?role=adviser'; return; }
+      if (res.status === 401) { location.href = CFG.login; return; }
       const out = await res.json().catch(() => null);
       if (!res.ok || !out) throw new Error((out && out.error) || `The server answered with status ${res.status}.`);
       drafts.delete(id);
@@ -163,11 +166,11 @@
     const mine = ++seq;
     const qs = new URLSearchParams({ q: $('#fQ').value.trim(), days: $('#fDays').value, category: $('#fCat').value, status: $('#fStatus').value, page });
     try {
-      const res = await fetch(`../api/adviser/testing_records.php?${qs}`, {
+      const res = await fetch(`${CFG.list}?${qs}`, {
         cache: 'no-store',
         headers: background ? { 'X-Live': '1' } : {},   // background refreshes do not count as activity for the idle logout
       });
-      if (res.status === 401) { location.href = '../login.php?role=adviser'; return; }
+      if (res.status === 401) { location.href = CFG.login; return; }
       const body = await res.json().catch(() => null);
       if (!res.ok || !body) throw new Error((body && body.error) || `The server answered with status ${res.status}.`);
       if (mine !== seq) return;   // a newer request is already on its way

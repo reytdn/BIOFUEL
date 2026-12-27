@@ -374,3 +374,14 @@ SELECT p.pickup_id, p.pickup_collected_volume AS collected,
   FROM pickup_request p LEFT JOIN batch_source bs ON bs.pickup_id = p.pickup_id
  WHERE p.pickup_status = 'collected' AND p.pickup_collected_volume IS NOT NULL
  GROUP BY p.pickup_id, p.pickup_collected_volume;
+
+CREATE TABLE IF NOT EXISTS test_record_history (
+    history_id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    test_id    INT UNSIGNED NOT NULL,
+    action     VARCHAR(10)  NOT NULL,
+    reason     VARCHAR(255) NOT NULL,
+    snapshot   TEXT         NOT NULL,
+    changed_by INT UNSIGNED NOT NULL,
+    changed_at DATETIME     NOT NULL,
+    KEY ix_history_test (test_id, history_id)
+) ENGINE=InnoDB;

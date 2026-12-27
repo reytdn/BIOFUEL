@@ -74,3 +74,7 @@ const OPERATOR_CAN_RELEASE = false;
 // the `recipient` table (add or switch off a recipient there, no code change needed).
 
 // Bin weight limit shown as "of 50 kg" is the bin capacity in litres x 0.915 (see bin_capacity in the database).
+
+// Processing lab on the maps. SAMPLE position: put the real coordinates here.
+const LAB_LAT = 10.680000;
+const LAB_LNG = 122.955000;

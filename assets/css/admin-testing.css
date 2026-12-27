@@ -1,0 +1,39 @@
+/* Admin testing records: only the "New result" window */
+#newDialog { margin: auto; width: min(560px, calc(100% - 32px)); padding: 24px; border: 1px solid var(--line); border-radius: 14px; }
+#newDialog::backdrop { background: rgb(0 0 0 / .4); }
+#newForm { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+#newForm h2, #newForm .composer-err, #newForm .dlg-actions { grid-column: 1 / -1; }
+#newForm label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; }
+#newForm .input, #newForm .select { width: 100%; }
+.dlg-actions { display: flex; justify-content: flex-end; gap: 8px; }
+@media (max-width: 520px) { #newForm { grid-template-columns: 1fr; } }
+
+/* Buttons this page adds: the adviser styles only cover the composer and pager */
+#newBtn, #newForm .dlg-actions button { padding: 10px 18px; border: 1px solid #194a32; border-radius: 8px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+#newBtn, #newForm .btn-primary { margin-left: 0; background: #194a32; color: #fff; }
+#newForm .btn-outline { background: #fff; color: #194a32; }
+#newBtn { margin-left: auto; margin-right: 12px; }
+
+/* Section bar and edit panel (from the Figma screens) */
+.tr-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 20px; padding: 10px 16px; border-radius: 12px; background: #1f4d36; }
+.tr-bar a, .tr-bar button { padding: 8px 12px; border: 0; border-bottom: 2px solid transparent; background: none; color: #dfeae3; font: inherit; font-size: 14px; text-decoration: none; cursor: pointer; }
+.tr-bar .on { color: #fff; border-bottom-color: #fff; font-weight: 600; }
+.tr-bar .act { margin-left: 0; border: 1px solid #fff; border-radius: 6px; color: #fff; }
+.tr-bar #exportBtn { margin-left: auto; }
+.tr-bar .solid { background: #fff; color: #1f4d36; font-weight: 600; }
+#editForm { padding: 20px; }
+#editForm[hidden], #detailBody .d-head, #detailBody .d-grid { display: none; }
+#editFields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 12px 0; }
+#editFields label { display: grid; gap: 4px; font-size: 12px; }
+#editFields .full { grid-column: 1 / -1; }
+#editFields .input, #editFields .select, #editFields textarea { width: 100%; }
+#editForm .dlg-actions button { padding: 10px 16px; border: 1px solid #1f4d36; border-radius: 8px; font: inherit; cursor: pointer; }
+#editForm .btn-primary { flex: 1; background: #1f4d36; color: #fff; }
+#editForm .danger { border-color: #b3261e; color: #b3261e; background: #fff; }
+#history { margin-top: 12px; font-size: 13px; }
+.tr-bar #newBtn { margin: 0; padding: 8px 14px; border-color: #fff; background: #fff; color: #1f4d36; }
+.tr-bar #exportBtn { margin-left: auto; }
+#editForm { padding: 4px 0 16px; }
+#editFields label { min-width: 0; align-content: start; }
+#editFields .input { min-width: 0; }
+#editFields textarea { border: 1px solid #cdd1ce; border-radius: 8px; padding: 8px; font: inherit; }

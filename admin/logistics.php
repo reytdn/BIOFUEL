@@ -103,5 +103,6 @@ $shellActive = 'logistics';
 
 <script src="../assets/js/admin-shell.js"></script>
 <script src="../assets/js/admin-logistics.js"></script>
+<script src="../assets/js/ops-map.js"></script>
 </body>
 </html>

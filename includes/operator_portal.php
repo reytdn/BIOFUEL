@@ -458,7 +458,8 @@ function pickup_requests(string $status = 'all'): array
         $sql .= " WHERE p.pickup_status IN ('scheduled','en_route') AND p.pickup_scheduled_time < ?";
         $args[] = $now;
     } elseif (in_array($status, ['collected', 'cancelled'], true)) {
-        $sql .= " WHERE p.pickup_status = '" . $status . "'";
+        $sql .= ' WHERE p.pickup_status = ?';
+        $args[] = $status;
     }
     $s = db()->prepare($sql . " ORDER BY (p.pickup_status IN ('scheduled','en_route')) DESC, p.pickup_scheduled_time DESC, p.pickup_id DESC");
     $s->execute($args);
