@@ -3,10 +3,33 @@
 Web platform for collecting used cooking oil (UCO) and tracing it to biodiesel. Roles: admin, operator, donor,
 adviser. Plain PHP with JSON endpoints and `fetch`; no framework, no build step.
 
+## Database setup (start here)
+- **New setup:** phpMyAdmin > Import > `database/bioloop_full.sql`. That one file has every table and the sample data. **It deletes an existing `bioloop` database.**
+- **Keep your existing data:** import `migrate_signup_verify.sql`, then `migrate_relations.sql` (safe to re-run).
+- **Check the connection:** `php scripts/check_db.php`. Different MySQL user, password or port: copy `config/db.example.php` to `config/db.local.php`.
+- The longer step-by-step import list further down is only needed if you are changing the individual SQL files.
+
+## Sign-up, email code and Testing Records design (newest change)
+- **Run `database/migrate_signup_verify.sql` LAST** (once on your existing database; after `migrate_admin_testing.sql` on a fresh install). Login fails until it is imported.
+- **Email:** copy `config/mail.example.php` to `config/mail.local.php` and fill in an SMTP account (Gmail needs an App password). Until then, with `APP_DEBUG` on, emails and codes are written to `storage/mail-outbox.php`.
+- **Donor sign-up is for Individuals only** (contact number required). Schools, restaurants and stalls are added by an admin, who can also type a new one. Individuals choose "Individual" as affiliation when logging in.
+- **First login** of an account approved or added from now on asks for a 6-digit emailed code (3 minutes, 5 tries, resend after 60 s; settings in `config/config.php`). Existing accounts are not asked.
+- Admin Testing Records now looks like the other admin pages (same header, summary cards, tabs, buttons and table).
+
+## Admin Testing Records 
+Records, Batches, Configuration and Activity Log tabs (`admin/testing-records.php`).
+- **Run `database/migrate_admin_testing.sql` LAST** (after `migrate_map.sql` on a fresh install, or once on your existing database; back up first; safe to re-run).
+  `seed_testing.sql` can only be run BEFORE it, because it writes the old `test_record` columns.
+- **Many-to-many:** `standard_parameter` (standard <-> parameter, with limit and method) and `batch_reagent` (batch step <-> reagent, with amount).
+- `test_record` now stores `parameter_id`, `standard_id`, `tester_id`; read it through the view `v_test_record`.
+- `audit_log` (replaces `test_record_history`) feeds Version History and the Activity Log.
+- Clearance: Released = stage Release; On Hold / Rejected = a `batch_decision` row; Pending = neither. Held or rejected batches cannot advance or be released.
+- Lab reports are saved in `uploads/lab/` (must be writable by PHP). Logic: `includes/testing_admin.php`; endpoints `api/admin/testing_*.php`.
+
 ## Changes since BIOFUEL-Rey (read this first if you are merging or continuing from Rey's version)
 
 Everything below was changed or added on top of `BIOFUEL-Rey`. Rey's operator and admin pages, accounts, donor side and hardware code are
-otherwise unchanged. To move an existing Rey database forward run `portal.sql`, then `database/migrate_testing.sql` (idempotent, back up first).
+otherwise unchanged. To move an existing Rey database forward run `portal.sql`, then `database/migrate_testing.sql` and `database/migrate_normalize.sql` (idempotent, back up first).
 A fresh install uses the import order in "Set up".
 
 ### 1. Database
@@ -30,11 +53,9 @@ A fresh install uses the import order in "Set up".
   pickup whose `pickup_scheduled_time` has passed is late, worked out in `pickup_requests()` (see `includes/operator_portal.php`). The unused
   `pickup_delivered_time` column is dropped. Timeline: requested -> planned for -> en route -> collected (columns documented in `portal.sql`).
 - **New files:** `database/migrate_testing.sql` (the upgrade above), `database/seed_testing.sql` (14 sample test records, 12 remarks from the
-  operator and adviser only). `seed_operator.sql` and `seed_portal.sql` were rewritten for the new model (3 batches, pickups with
-  distinct timestamps incl. one late, one en route and one collected late, no sample delivery order).
+  operator and adviser only). `seed_operator.sql` and `seed_portal.sql` were rewritten for the new model (3 batches at Intake, pickups with
+  distinct timestamps incl. one late, one en route and one collected late, no sample delivery because nothing is Released).
   `NORMALIZATION.md` is updated to match.
-- **Batch profile:** `batch.feedstock_appearance`, `batch.biodiesel_liters`, `batch.glycerol_liters` and the `batch_process_step` table, plus `database/seed_batch_profile.sql`
-  (sample process data; UCO-0001 becomes Released, UCO-0002 Processing). See *Batch profile, Batch History and Reports*.
 
 ### 2. Adviser role (new)
 - Account `adviser@bioloop.test` ("Lab Adviser" affiliation, see Test accounts), `database/seed_adviser.sql`.
@@ -80,13 +101,13 @@ A fresh install uses the import order in "Set up".
 ### 6. Where to look when something breaks
 - Route names changed: the delivery API actions are `delivery_new` (operator) / `order_new` (admin), both now take `references` / `reference` = batch code(s) and `destination` = pilot recipient name, no `type`.
 - Any code of yours that reads `order_type`, `delivery_bin`, `batch_pickup`, `test_result`, `ffa_pct`, `pickup_delivered_time` or the pickup status `missed` must be updated.
-- Seed files other than `seed_testing.sql` and `seed_batch_profile.sql` are not re-runnable on a database that already has the sample data.
+- Seed files other than `seed_testing.sql` are not re-runnable on a database that already has the sample data.
 
 ## Set up (XAMPP / Laragon)
 1. Copy the project folder into `htdocs` (XAMPP) or `www` (Laragon) as `bioloop`. Start Apache and MySQL.
    Requires PHP 8.0+ (`pdo_mysql`, `mbstring`) and MySQL 5.7+ / MariaDB 10.2+.
 2. phpMyAdmin > Import, **on a fresh database, in this order** (all in `database/`):
-   `schema.sql`, `auth.sql`, `portal.sql`, `donor_rewards_admin.sql`, `seed_admin.sql`, `seed.sql`, `seed_portal.sql`, `seed_operator.sql`, `seed_adviser.sql`, `seed_testing.sql`, `seed_batch_profile.sql`.
+   `schema.sql`, `auth.sql`, `portal.sql`, `donor_rewards_admin.sql`, `seed_admin.sql`, `seed.sql`, `seed_portal.sql`, `seed_operator.sql`, `seed_adviser.sql`, `seed_testing.sql`, `migrate_map.sql`, `migrate_admin_testing.sql`.
    - **Upgrading from the earlier layout?** The keys changed (see Keys below), so drop the old `bioloop` database and
      import everything again. Existing data is not migrated; the seed files recreate the sample data.
    - **Already have a database from the previous version of this project?** Run `database/migrate_associative.sql` once
@@ -94,10 +115,14 @@ A fresh install uses the import order in "Set up".
    - **Database from the previous version (7 batch stages, `batch_pickup`, `test_result`)?** Run `portal.sql`, then `database/migrate_testing.sql`
      once. It moves to 3 stages, `batch_source` (litres kept), `test_record` and `test_remark`. The old FFA, B100 and blend results are not
      carried over (see the header of that file). Back up first.
+   - **After any of the upgrades above**, finish with `database/migrate_normalize.sql` (drops `batch.liters` and `batch_source.id`).
    - The schema files are safe to re-run. The `seed*.sql` files are for the first install only (they are not re-runnable on a database that
      already has the sample data). **To get the current sample data on an existing development database:** `DROP DATABASE bioloop;`
-     (this deletes everything in it) and import the whole list above again on a fresh one. To keep your data, run `migrate_testing.sql` only:
-     it updates the structure but adds no sample rows. `seed_testing.sql` and `seed_batch_profile.sql` alone can be re-run safely (in that order) to (re)add the sample test records, remarks and batch profile data.
+     (this deletes everything in it) and import the whole list above again on a fresh one. To keep your data, run the upgrade scripts only:
+     it updates the structure but adds no sample rows. `seed_testing.sql` alone can be re-run safely to (re)add the sample test records and remarks.
+   - **Maps:** `migrate_map.sql` comes last on a fresh install. Run it **once only**; a second run stops with a duplicate column error.
+   - **Keeping an existing database?** Back it up, finish the upgrade steps above, then run `migrate_test_history.sql` and `migrate_map.sql`.
+     A fresh install does not need `migrate_test_history.sql`: `portal.sql` already creates that table.
 3. Open http://localhost/bioloop/ (database settings are in `config/config.php`).
 
 ## Test accounts (development only, change or delete before real use)
@@ -231,7 +256,7 @@ Endpoint: `api/adviser/dashboard.php?group=category|blend&days=30` (advisers onl
   Records Configuration defines the required tests. The status is always *pending*: *on hold* needs a stored decision.
 - Recently failed tests (latest 5) and recent activity (tests recorded, grouped per person, batch and day, plus remarks added).
 - Passing rate: share of tests passed in the chosen period, per category or blend; empty when nothing was tested.
-The filter, *Review* and the notification bell are not built yet and show "Coming soon". Batch History and Reports are described under *Batch profile, Batch History and Reports* below.
+Batch History, Reports, the filter, *Review* and the notification bell are not built yet and show "Coming soon".
 
 ## Testing records
 - **Test record** (`test_record`): one parameter result on one batch, `TR-26-00001` style code. Category is Feedstock, Biodiesel,
@@ -243,7 +268,7 @@ The filter, *Review* and the notification bell are not built yet and show "Comin
 - **Test remark** (`test_remark`): the comments on a test record: `test_id`, `author_id` (the adviser oversees and instructs, the operator replies from the bench; an admin account may comment too, for system testing only),
   `body` (up to 1000 characters) and `created_at`. Remarks are not edited or deleted.
 - **Batch source** (`batch_source`): which pickups a batch was made from and how many litres of each (many-to-many). A batch only
-  exists because of pickups: `create_batch()` refuses to make one without at least one. `batch.liters` is the sum of its rows.
+  exists because of pickups: `create_batch()` refuses to make one without at least one. A batch's litres are not stored: view `v_batch` sums its rows.
   The oil a pickup has left is **not stored**: it is `pickup_collected_volume` minus the sum of its `batch_source.liters`
   (view `v_pickup_remaining`), so it drops by itself as batches are made and the pickup row never changes. A batch cannot take more
   than a pickup has left (checked with the pickup rows locked, so two operators cannot take the same oil). Source bins are never stored.
@@ -264,37 +289,27 @@ export the list, and give the **final release** of batches that finished QC and 
 Endpoints: `api/admin/logistics.php` (state, polled), `api/admin/logistics_action.php` (POST). Logic: `includes/logistics_admin.php`
 and the shared functions in `includes/operator.php`.
 
-## Batch profile, Batch History and Reports
-The **batch profile** is deliberately not a table. Most of it already exists, so it is assembled by `batch_profile()` in `includes/batch_profile.php`:
-
-| Profile item | Comes from |
-|---|---|
-| Date collected | `pickup_request.pickup_collected_time` of the batch's pickups (a range if there are several) |
-| Date converted | `batch.created_at` |
-| Source, Starting UCO | bins of the batch's pickups (`batch_source`); `batch.liters` |
-| Initial FFA | latest Feedstock `Free fatty acid (FFA)` `test_record` |
-| Appearance | `batch.feedstock_appearance` (new) |
-| Esterification, Transesterification | `batch_process_step` (new): one row per step, catalyst and amount (g), alcohol and amount (L), plus post-esterification FFA / molar ratio, temperature, time, agitation, settling. No esterification row = the step was not done |
-| Biodiesel and glycerol yield | `batch.biodiesel_liters`, `batch.glycerol_liters` (new) |
-| Post-lab FFA | latest Biodiesel `Free fatty acid (FFA)` `test_record` |
-| FAME conversion | worked out: biodiesel yield / starting UCO (never stored) |
-
-Only what had no home was added: three nullable `batch` columns and the `batch_process_step` table (`portal.sql`; `migrate_testing.sql` upgrades an
-existing database). Lab results with a limit stay in `test_record`; process settings and yields are not tests, so they are not forced into it.
-`PROFILE_FFA_PARAMETER` names the test the two FFA figures are read from; it becomes configuration with the admin's Testing Records module.
-
-- `adviser/batch-history.php` (+ `api/adviser/batch_history.php`, `assets/js/adviser-batches.js`): batches newest first, filtered by Batch ID, date converted, source bin
-  and status (= stage). Selecting a row shows its profile; the icon at the top right opens the full report. The batch ID on a testing record links here.
-- `adviser/reports.php` (+ `api/adviser/batch_report.php`, `assets/js/adviser-report.js`): one batch's profile, its current test results grouped by category and blend
-  (filter by category, status, date, remarks) and every remark on its tests. Advisers can post remarks; each remark is on one test, picked from "Remark on".
-- Sample data: `database/seed_batch_profile.sql` moves UCO-0001 to Released and UCO-0002 to Processing, and fills in their process steps (UCO-0001 FFA is under the limit, so no esterification).
-
 ## Not built yet
-- Adviser: the "See Batch History" button on the dashboard is still a placeholder. Clearance decisions (hold / reject / retest sign-off) are not modelled: a batch's status is its stage (Intake, Processing, Released) and the Admin gives the final release.
-- Operator pages to *record* the process: `save_process_step()` and `save_batch_output()` in `includes/batch_profile.php` validate and save, but no operator form calls them yet (the sample data comes from `seed_batch_profile.sql`)
-- Admin modules still to build: Testing Records, Analytics, Reports, Accounts and Finances
+- Adviser pages other than the Dashboard and Testing Records: Batch History and Reports (their nav entries and the "See Batch History" button are placeholders)
+- Admin modules still to build: Analytics, Reports, Accounts and Finances
 - Pickup requests can be rescheduled, cancelled and marked en route, but there is no automatic "missed" handling: an open pickup past its planned time is just shown as Late until someone acts on it
 - SMS alerts: the preference is saved but nothing is sent
 - Predicted feedstock parameters are placeholders (`includes/predictions.php`)
 - No admin 2-step code, no "Keep me signed in", no phone or address fields on accounts, no email sending
   (password requests are handled by an admin in User Management)
+
+
+## Adviser Batch History and Reports
+`adviser/batch-history.php` and `adviser/reports.php` are read-only. They show what the admin records under
+Testing Records > Batches (`batch_profile`, `batch_step`, `batch_reagent`) plus the batch's test results.
+No extra SQL file is needed. Logic: `includes/batch_profile.php`.
+
+## Adviser changes re-applied on this version
+Rey's version already contains the adviser Batch History, Reports and the reworked admin Testing Records, with his own `batch_profile` / `batch_step` / `batch_reagent` tables (kg). Those were kept. Changes made so that admin, adviser and operator agree:
+- **Status:** adviser Batch History now shows the admin's clearance (Pending, On Hold, Released, Rejected) and filters by it, instead of the stage.
+- **Three different FFA figures:** *initial FFA* (the oil, test flagged `batch_field = 'ffa'`), *FFA after esterification* (a setting of that step) and *post-lab FFA* (the finished biodiesel, a Biodiesel test flagged `batch_field = 'post_ffa'`). Run `database/migrate_post_ffa.sql` on an existing database (it is already inside `bioloop_full.sql`). The adviser reads both test figures by that flag, the same as the admin's batch form, so renaming a test in Configuration does not break it. **FAME conversion** is a whole percent in both places.
+- **Units:** the operator's batch pages and dashboard now show kg like the admin and adviser. (The operator's "Liters taken" box in New Batch is still litres, because it matches the pickup's litres left.)
+- **Operators record the process too:** *Record process* on the operator batch page saves appearance, both steps with their reagents, and the biodiesel and glycerol yield (`includes/batch_process.php`, action `batch_process`). It writes the same tables as the admin's Edit Batch and leaves a version in the admin's history ("Process recorded by the operator"). Closed once the batch is Released.
+- **Operator batch page** shows the On Hold / Rejected flag and hides the move-forward button while the Admin holds the batch.
+- **Icon:** "open full report" uses `#i-popout` (`#i-external` has no image).
+- **Sample data:** `database/seed_batch_profile.sql` (also appended to `bioloop_full.sql`) fills in process steps and yields for UCO-26-0001 and UCO-26-0002.

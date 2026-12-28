@@ -10,7 +10,7 @@ $navItems = [
     // key,               label,                  icon,           link (null = no page yet)
     ['dashboard',         'Dashboard',            'i-home',       'dashboard.php'],
     ['bin-monitoring',    'Bin Monitoring',       'i-trash',      'bin-monitoring.php'],
-    ['testing-records',   'Testing Records',      'i-flask',      null],
+    ['testing-records',   'Testing Records',      'i-flask',      'testing-records.php'],
     ['logistics',         'Logistics Operations', 'i-truck',      'logistics.php'],
     ['accounts-finances', 'Accounts & Finances',  'i-wallet',     null],
     ['donor-rewards',     'Donor Reward System',  'i-trophy',     'donor-rewards.php'],

@@ -1,48 +1,34 @@
--- BioLoop - sample batch profile data (development only): what was done to the sample batches.
--- Run after seed_testing.sql. Safe to re-run: nothing is added twice and a stage is only ever moved forward.
---
---   UCO-0001  60 L   FFA 1.9 % is under the 2 % limit, so single-step transesterification (no esterification row). Finished and
---                    Released by the Admin, with yields and a post-lab FFA test.
---   UCO-0002  55 L   FFA 2.6 % is over the limit, so esterification first, then transesterification. Still Processing: no yields yet.
---   UCO-0003  40 L   Just collected, still at Intake. Only the appearance has been noted.
--- Initial FFA and post-lab FFA are test_record rows (the first comes from seed_testing.sql, the second is added here).
-
-SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci;
+-- Sample batch process data (batch_profile, batch_step, batch_reagent) and one clearance decision, so the
+-- admin Testing Records > Batches tab and the adviser Batch History / Reports have something to show.
+-- Run after seed_testing.sql and migrate_admin_testing.sql. Safe to re-run. Amounts are kg (oil, yields), g (catalyst), L (alcohol).
 USE bioloop;
 
-SET @yy  = DATE_FORMAT(CURDATE(), '%y');
-SET @op  = (SELECT credential_id FROM user_credentials WHERE email = 'operator@bioloop.test');
-SET @adm = COALESCE((SELECT credential_id FROM user_credentials WHERE email = 'maria.reyes@bioloop.test'), @op);
-SET @b1  = (SELECT batch_id FROM batch WHERE batch_code = CONCAT('UCO-', @yy, '-0001'));
-SET @b2  = (SELECT batch_id FROM batch WHERE batch_code = CONCAT('UCO-', @yy, '-0002'));
-SET @b3  = (SELECT batch_id FROM batch WHERE batch_code = CONCAT('UCO-', @yy, '-0003'));
+INSERT INTO batch_profile (batch_id, appearance, biodiesel_kg, glycerol_kg)
+SELECT batch_id, 'Dark brown, clear', 48.20, 5.10 FROM batch WHERE batch_code = 'UCO-26-0001'
+ON DUPLICATE KEY UPDATE appearance = VALUES(appearance), biodiesel_kg = VALUES(biodiesel_kg), glycerol_kg = VALUES(glycerol_kg);
+INSERT INTO batch_profile (batch_id, appearance, biodiesel_kg, glycerol_kg)
+SELECT batch_id, 'Light brown, slightly cloudy', NULL, NULL FROM batch WHERE batch_code = 'UCO-26-0002'
+ON DUPLICATE KEY UPDATE appearance = VALUES(appearance);
 
--- Appearance, and the yields of the finished batch.
-UPDATE batch SET feedstock_appearance = 'Dark amber',   biodiesel_liters = 56.40, glycerol_liters = 6.10 WHERE batch_id = @b1 AND feedstock_appearance IS NULL;
-UPDATE batch SET feedstock_appearance = 'Brown, cloudy'                                                 WHERE batch_id = @b2 AND feedstock_appearance IS NULL;
-UPDATE batch SET feedstock_appearance = 'Light amber'                                                   WHERE batch_id = @b3 AND feedstock_appearance IS NULL;
+-- UCO-26-0001: FFA 1.9 % is under the limit, so no esterification.
+INSERT IGNORE INTO batch_step (batch_id, step, temperature_c, time_min, molar_ratio, agitation_rpm, settling_h, resulting_ffa)
+SELECT batch_id, 'transesterification', 60.0, 90.0, 6.00, 600.0, 12.0, NULL FROM batch WHERE batch_code = 'UCO-26-0001';
+-- UCO-26-0002: FFA 2.6 % needs esterification first.
+INSERT IGNORE INTO batch_step (batch_id, step, temperature_c, time_min, molar_ratio, agitation_rpm, settling_h, resulting_ffa)
+SELECT batch_id, 'esterification', 60.0, 60.0, 9.00, 500.0, NULL, 0.90 FROM batch WHERE batch_code = 'UCO-26-0002';
 
--- Stages: UCO-0001 Released (Admin approved), UCO-0002 Processing. batch_stage_log keeps who moved it and when.
-UPDATE batch SET stage = 2, updated_at = created_at + INTERVAL 16 HOUR WHERE batch_id = @b1 AND stage < 2;
-UPDATE batch SET stage = 1, updated_at = created_at + INTERVAL 8 HOUR  WHERE batch_id = @b2 AND stage < 1;
-INSERT IGNORE INTO batch_stage_log (batch_id, stage_no, entered_at, entered_by)
-SELECT b.batch_id, s.stage_no, LEAST(b.created_at + INTERVAL s.stage_no * 8 HOUR, NOW()), IF(s.stage_no = 2, @adm, @op)
-  FROM batch b JOIN batch_stage s ON s.stage_no BETWEEN 1 AND b.stage WHERE b.batch_id IN (@b1, @b2);
+INSERT IGNORE INTO batch_reagent (batch_id, step, reagent_id, amount)
+SELECT b.batch_id, 'transesterification', g.reagent_id, IF(g.reagent_kind = 'catalyst', 330.00, 11.00)
+  FROM batch b JOIN reagent g ON g.reagent_name IN ('KOH', 'Methanol') WHERE b.batch_code = 'UCO-26-0001';
+INSERT IGNORE INTO batch_reagent (batch_id, step, reagent_id, amount)
+SELECT b.batch_id, 'esterification', g.reagent_id, IF(g.reagent_kind = 'catalyst', 40.00, 14.00)
+  FROM batch b JOIN reagent g ON g.reagent_name IN ('H2SO4', 'Methanol') WHERE b.batch_code = 'UCO-26-0002';
 
--- Reaction steps.
-INSERT IGNORE INTO batch_process_step
- (batch_id, step, catalyst, catalyst_g, alcohol, alcohol_l, ffa_after, molar_ratio, temperature_c, duration_min, agitation_rpm, settling_h, recorded_by, recorded_at)
-SELECT @b1, 'transesterification', 'KOH',   420.00, 'Methanol', 12.50, NULL, 6.00, 60.0, 120, 600, 12.0, @op, created_at + INTERVAL 6 HOUR FROM batch WHERE batch_id = @b1
-UNION ALL
-SELECT @b2, 'esterification',      'H2SO4', 110.00, 'Methanol', 11.00, 0.93, NULL, NULL, NULL, NULL, NULL, @op, created_at + INTERVAL 3 HOUR FROM batch WHERE batch_id = @b2
-UNION ALL
-SELECT @b2, 'transesterification', 'KOH',   385.00, 'Methanol', 11.50, NULL, 6.00, 60.0, 120, 600, 12.0, @op, created_at + INTERVAL 7 HOUR FROM batch WHERE batch_id = @b2;
-
--- Post-lab FFA of the finished biodiesel on UCO-0001: a lab test, so it is a test_record like any other.
-INSERT INTO code_counters (counter_key, year_code, last_number) VALUES ('TR', @yy, 15)
-ON DUPLICATE KEY UPDATE last_number = GREATEST(last_number, VALUES(last_number));
-INSERT IGNORE INTO test_record
- (test_code, tested_batch_id, test_category, biodiesel_blend, test_parameter, test_result, test_unit, test_limit, limit_unit, limit_type,
-  test_method, test_standard, attached_file, created_by, created_at, updated_at)
-SELECT CONCAT('TR-', @yy, '-00015'), @b1, 'Biodiesel', 'B100', 'Free fatty acid (FFA)', 0.0800, '%', 0.2500, '%', 'max',
-       'AOCS Ca 5a-40', 'Custom', NULL, @op, NOW() - INTERVAL 3 DAY + INTERVAL 8 HOUR, NOW() - INTERVAL 3 DAY + INTERVAL 8 HOUR FROM DUAL WHERE @b1 IS NOT NULL;
+-- UCO-26-0001: post-lab FFA of the finished biodiesel (needs migrate_post_ffa.sql).
+INSERT IGNORE INTO test_record (test_code, tested_batch_id, biodiesel_blend, test_result, test_unit, test_limit, limit_unit, limit_type, test_method,
+                                created_by, created_at, updated_at, recorded_at, parameter_id, standard_id)
+SELECT 'TR-26-00015', b.batch_id, 'B100', 0.21, '%', sp.limit_value, sp.unit, sp.limit_type, sp.method,
+       (SELECT created_by FROM test_record WHERE test_id = 1), NOW(), NOW(), NOW(), p.parameter_id, sp.standard_id
+  FROM batch b JOIN test_parameter p ON p.batch_field = 'post_ffa' JOIN standard_parameter sp ON sp.parameter_id = p.parameter_id
+ WHERE b.batch_code = 'UCO-26-0001' ORDER BY sp.standard_id LIMIT 1;
+UPDATE code_counters SET last_number = GREATEST(last_number, 15) WHERE counter_key = 'TR' AND year_code = 26;

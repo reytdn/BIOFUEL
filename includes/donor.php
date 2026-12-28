@@ -121,19 +121,20 @@ function donor_state(int $donorId): array
 
     // Leaderboard: points earned from deposits since the 1st of this month.
     $s = $pdo->prepare(
-        'SELECT p.donor_id, f.affiliation_name, SUM(p.delta) AS pts
+        'SELECT p.donor_id, f.affiliation_name, a.first_name, a.last_name, SUM(p.delta) AS pts
            FROM point_ledger p
            JOIN donor_accounts a ON a.credential_id = p.donor_id
            JOIN affiliation f ON f.affiliation_id = a.affiliation_id
           WHERE p.' . EARNED_SQL . ' AND p.created_at >= ?
-          GROUP BY p.donor_id, f.affiliation_name
+          GROUP BY p.donor_id, f.affiliation_name, a.first_name, a.last_name
           ORDER BY pts DESC, p.donor_id'
     );
     $s->execute([date('Y-m-01 00:00:00')]);
     $board = [];
     $mine  = null;
     foreach ($s->fetchAll() as $i => $r) {
-        $row = ['rank' => $i + 1, 'name' => $r['affiliation_name'], 'points' => (int) $r['pts'], 'you' => (int) $r['donor_id'] === $donorId];
+        $row = ['rank' => $i + 1, // other donors see this list, so an individual is shown as "Juan C."
+            'name' => $r['affiliation_name'] === 'Individual' ? $r['first_name'] . ' ' . mb_substr($r['last_name'], 0, 1) . '.' : $r['affiliation_name'], 'points' => (int) $r['pts'], 'you' => (int) $r['donor_id'] === $donorId];
         if ($row['you']) {
             $mine = $row;
         }

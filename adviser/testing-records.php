@@ -124,5 +124,6 @@ try {
 <script>window.TESTING_INITIAL = <?= json_encode($initial, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>;</script>
 <script src="../assets/js/admin-shell.js"></script>
 <script src="../assets/js/adviser-testing.js"></script>
+<script src="../assets/js/ops-map.js"></script>
 </body>
 </html>

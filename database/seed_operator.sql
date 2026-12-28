@@ -13,7 +13,7 @@ SET @k1 = (SELECT batch_id FROM batch WHERE batch_code = CONCAT('UCO-', @yy, '-0
 SET @k2 = (SELECT batch_id FROM batch WHERE batch_code = CONCAT('UCO-', @yy, '-0002'));
 SET @k3 = (SELECT batch_id FROM batch WHERE batch_code = CONCAT('UCO-', @yy, '-0003'));
 
--- All three sample batches start at Intake (stage 0), set by seed_portal.sql. seed_batch_profile.sql later moves two of them forward.
+-- All three sample batches are at Intake (stage 0), set by seed_portal.sql.
 -- batch <-> stage history: one row per stage a batch has reached (dev data: a stage every 8 hours after creation).
 INSERT INTO batch_stage_log (batch_id, stage_no, entered_at, entered_by)
 SELECT b.batch_id, s.stage_no, LEAST(b.created_at + INTERVAL s.stage_no * 8 HOUR, NOW()), b.created_by

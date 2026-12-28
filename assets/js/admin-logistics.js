@@ -12,7 +12,7 @@
   const toast = (m) => window.BioLoop?.toast(m);
   const STATUS = { scheduled: 'Scheduled', in_transit: 'In transit', delivered: 'Delivered' };
   const PSTATUS = { scheduled: 'Scheduled', en_route: 'En route', collected: 'Collected', cancelled: 'Cancelled' };
-  const S = { type: 'all', view: 'pickups', pk: 'all', data: null, json: '', timer: null };
+  const S = { type: 'all', view: 'overview', only: 'all', pk: 'all', data: null, json: '', timer: null };
 
   async function api(path, body, background = false) {
     const headers = {};
@@ -45,12 +45,33 @@
   }
 
   function showView() {
-    const p = S.view === 'pickups';
-    $('#pickupView').hidden = !p; $('#deliveryView').hidden = p;
-    $('#newPickup').hidden = !p; $('#newOrder').hidden = p;
-    document.querySelectorAll('#viewSeg button').forEach((b) => b.classList.toggle('on', b.dataset.view === S.view));
-    $('#viewSub').firstChild.textContent = p ? 'Collections from the bins: requested, planned and collected. Shared live with the operators. ' : 'Deliveries of released UCO batches to pilot recipients. Shared live with the operators. ';
+    const v = S.view;
+    $('#overView').hidden = v !== 'overview'; $('#pickupView').hidden = v !== 'pickups'; $('#deliveryView').hidden = v !== 'deliveries';
+    $('#newPickup').hidden = v === 'deliveries'; $('#newOrder').hidden = v === 'pickups';
+    document.querySelectorAll('#viewSeg button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
+    const slot = $(`[data-slot="${v}"]`); const map = $('#lgMap');
+    if (map.parentElement !== slot) { slot.append(map); document.dispatchEvent(new CustomEvent('lg:view', { detail: v })); }
   }
+
+  function renderOverview() {
+    const d = S.data;
+    const pk = d.pickups.filter((r) => ['scheduled', 'en_route'].includes(r.status));
+    const out = d.orders.filter((o) => ['scheduled', 'in_transit'].includes(o.status));
+    const done = d.orders.filter((o) => o.status === 'delivered');
+    $('#ovStats').innerHTML = [
+      ['Inbound', pk.length, `${d.pickup_stats.collected_month} picked up this month`],
+      ['Outbound', out.length, `${d.stats.delivered_month} delivered this month`],
+      ['Volume delivered', `${n(done.reduce((t, o) => t + o.liters, 0))} L`, 'in total to recipients'],
+      ['Confirmed', done.length, `${d.stats.in_transit} unconfirmed in transit`],
+    ].map(([t, v, s]) => `<div><span>${t}</span><b>${v}</b><small>${s}</small></div>`).join('');
+    const rows = [
+      ...(S.only !== 'outbound' ? pk.map((r) => [r.code, `${r.bin} to Lab`, when(r.planned), r.status, PSTATUS[r.status]]) : []),
+      ...(S.only !== 'inbound' ? out.map((o) => [o.code, o.route, day(o.date), o.status, STATUS[o.status]]) : []),
+    ];
+    $('#taskRows').innerHTML = rows.map(([c, r, t, k, l]) => `<tr><td class="code">${esc(c)}</td><td>${esc(r)}</td><td>${t}</td><td><span class="status ${esc(k)}">${l}</span></td></tr>`).join('')
+      || '<tr><td colspan="4" class="empty">No active tasks.</td></tr>';
+  }
+  document.addEventListener('lg:filter', (e) => { S.only = e.detail; if (S.data) renderOverview(); });
 
   function renderPickups() {
     const d = S.data; const ps = d.pickup_stats;
@@ -72,7 +93,7 @@
   }
 
   function render() {
-    renderPickups(); showView();
+    renderPickups(); renderOverview(); showView();
     const d = S.data; const st = d.stats;
     $('#stScheduled').textContent = st.scheduled;
     $('#stScheduledNote').textContent = st.next ? `${st.next} • ${day(st.next_date)}` : 'Nothing scheduled';
@@ -199,10 +220,10 @@
   $('#newOrder').addEventListener('click', () => S.data && newOrder());
   $('#newPickup').addEventListener('click', () => S.data && newPickup());
   $('#exportBtn').addEventListener('click', () => {
-    const p = S.view === 'pickups'; const t = p ? $('#pickupTable') : $('#orderTable'); const cell = (c) => `"${c.textContent.replace(/\s+/g, ' ').trim().replace(/"/g, '""')}"`;
+    const p = S.view === 'pickups'; const t = S.view === 'overview' ? $('#taskTable') : p ? $('#pickupTable') : $('#orderTable'); const cell = (c) => `"${c.textContent.replace(/\s+/g, ' ').trim().replace(/"/g, '""')}"`;
     const rows = [...t.querySelectorAll('tr')].filter((r) => !r.querySelector('.empty')).map((r) => [...r.children].map(cell).join(','));
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([`\ufeff${rows.join('\r\n')}`], { type: 'text/csv;charset=utf-8' }));
-    a.download = `${p ? 'pickups' : 'delivery-orders'}-${new Date().toISOString().slice(0, 10)}.csv`; a.click(); URL.revokeObjectURL(a.href); toast('Export downloaded.');
+    a.download = `${S.view === 'overview' ? 'active-tasks' : p ? 'pickups' : 'delivery-orders'}-${new Date().toISOString().slice(0, 10)}.csv`; a.click(); URL.revokeObjectURL(a.href); toast('Export downloaded.');
   });
 
   load();

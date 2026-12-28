@@ -26,27 +26,34 @@ $shellActive = 'logistics';
 <main class="rw lg">
   <div class="banner-error" id="errorBanner" role="alert" hidden></div>
 
-  <div class="rw-head">
-    <div>
-      <h1>Logistics Operations</h1>
-      <p class="rw-sub" id="viewSub">Shared live with the operators. <span class="live" id="live">Connecting…</span></p>
-    </div>
+  <div class="lg-bar">
+    <div><p class="lg-crumb">Admin / Logistics operations <span class="live" id="live">Connecting…</span></p>
+      <div id="viewSeg" role="group" aria-label="Logistics view"><button type="button" data-view="overview" class="on">Overview</button><button type="button" data-view="pickups">Pickup</button><button type="button" data-view="deliveries">Delivery</button></div></div>
     <div class="rw-actions">
-      <div class="seg" id="viewSeg" role="group" aria-label="Logistics view">
-        <button type="button" data-view="pickups" class="on">Pickups</button><button type="button" data-view="deliveries">Deliveries</button>
-      </div>
       <button class="pill" id="exportBtn" type="button">Export</button>
-      <button class="pill solid" id="newPickup" type="button">Request pickup</button>
-      <button class="pill solid" id="newOrder" type="button" hidden>+ New order</button>
+      <button class="pill solid" id="newPickup" type="button">New pickup</button>
+      <button class="pill solid" id="newOrder" type="button">New delivery</button>
     </div>
   </div>
 
-  <div id="pickupView">
+  <div id="overView" class="lg-split">
+    <div class="lg-left">
+      <div class="lg-tiles" id="ovStats"></div>
+      <h2>Active tasks</h2>
+      <div class="table-wrap"><table class="tbl" id="taskTable"><thead><tr><th>Task ID</th><th>Route</th><th>Planned</th><th>Status</th></tr></thead><tbody id="taskRows"></tbody></table></div>
+    </div>
+    <div class="lg-mapslot" data-slot="overview"><div id="lgMap"></div></div>
+  </div>
+
+  <div id="pickupView" class="lg-page" hidden>
+  <div class="lg-top">
   <section class="stats four" aria-label="Pickup summary">
     <div class="stat"><span class="stat-label">Open pickups</span><b id="pkOpen">–</b><small id="pkOpenNote">&nbsp;</small></div>
     <div class="stat"><span class="stat-label">Collected</span><b id="pkDone">–</b><small>This month</small></div>
     <div class="stat"><span class="stat-label">Late</span><b id="pkLate">–</b><small>Open past the planned time</small></div>
   </section>
+    <div class="card lg-mapslot" data-slot="pickups"></div>
+  </div>
   <section class="card" aria-labelledby="pkTitle">
     <div class="card-head"><h2 id="pkTitle">Pickup requests</h2>
       <div class="seg" id="pkSeg" role="group" aria-label="Pickup status"><button type="button" data-pk="all" class="on">All</button><button type="button" data-pk="open">Open</button><button type="button" data-pk="late">Late</button><button type="button" data-pk="collected">Collected</button><button type="button" data-pk="cancelled">Cancelled</button></div>
@@ -61,13 +68,16 @@ $shellActive = 'logistics';
   </section>
   </div>
 
-  <div id="deliveryView" hidden>
+  <div id="deliveryView" class="lg-page" hidden>
+  <div class="lg-top">
   <section class="stats four" aria-label="Summary">
     <div class="stat"><span class="stat-label">Scheduled</span><b id="stScheduled">–</b><small id="stScheduledNote">&nbsp;</small></div>
     <div class="stat"><span class="stat-label">In transit</span><b id="stTransit">–</b><small id="stTransitNote">&nbsp;</small></div>
     <div class="stat"><span class="stat-label">Delivered</span><b id="stDelivered">–</b><small>This month</small></div>
     <div class="stat"><span class="stat-label">Awaiting release</span><b id="stRelease">–</b><small>Batches ready for your approval</small></div>
   </section>
+    <div class="card lg-mapslot" data-slot="deliveries"></div>
+  </div>
 
   <div class="rw-grid">
     <section class="card" aria-labelledby="ordTitle">
@@ -103,5 +113,6 @@ $shellActive = 'logistics';
 
 <script src="../assets/js/admin-shell.js"></script>
 <script src="../assets/js/admin-logistics.js"></script>
+<script src="../assets/js/ops-map.js"></script>
 </body>
 </html>

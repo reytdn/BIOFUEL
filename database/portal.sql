@@ -178,23 +178,17 @@ CREATE TABLE IF NOT EXISTS batch_stage (
 INSERT IGNORE INTO batch_stage (stage_no, stage_name) VALUES
 (0, 'Intake'), (1, 'Processing'), (2, 'Release');
 
--- A batch's lab results are test_record rows (below), never columns of the batch.
+-- A batch's lab results are test_record rows (below) and its litres are the sum of its batch_source rows
+-- (view v_batch): neither is a column of the batch.
 CREATE TABLE IF NOT EXISTS batch (
     batch_id   INT UNSIGNED NOT NULL AUTO_INCREMENT,
     batch_code VARCHAR(13)  NOT NULL,                      -- natural key, UCO-26-0001
-    liters     DECIMAL(8,2) NOT NULL,
     stage      TINYINT UNSIGNED NOT NULL DEFAULT 0,
-    -- Filled in as the batch moves through processing (NULL until then). Everything else about a batch's "profile" is
-    -- worked out from other tables, see the batch profile note below batch_source.
-    feedstock_appearance VARCHAR(40)  NULL,                -- what the oil looks like at intake, e.g. 'Dark amber'
-    biodiesel_liters     DECIMAL(8,2) NULL,                -- yield: biodiesel obtained (FAME conversion = this / liters, never stored)
-    glycerol_liters      DECIMAL(8,2) NULL,                -- yield: glycerol by-product
     created_by INT UNSIGNED NOT NULL,                      -- the operator or admin who created it (user_credentials)
-    created_at DATETIME     NOT NULL,                      -- the date converted (create_batch() stores the conversion date here)
+    created_at DATETIME     NOT NULL,
     updated_at DATETIME     NOT NULL,
     PRIMARY KEY (batch_id),
     UNIQUE KEY uq_batch_code (batch_code),
-    CONSTRAINT ck_batch_yield CHECK ((biodiesel_liters IS NULL OR biodiesel_liters >= 0) AND (glycerol_liters IS NULL OR glycerol_liters >= 0)),
     CONSTRAINT fk_batch_creator  FOREIGN KEY (created_by) REFERENCES user_credentials (credential_id),
     CONSTRAINT fk_batch_stage    FOREIGN KEY (stage)      REFERENCES batch_stage (stage_no)
 ) ENGINE=InnoDB;
@@ -243,57 +237,17 @@ CREATE TABLE IF NOT EXISTS delivery_batch (
 
 /* ---------- Operator portal: sources, tests, team inbox, activity ---------- */
 
--- BATCH PROFILE (adviser Batch History / Reports) is not a table. It is read from what already exists:
---   General      date collected = pickup_request.pickup_collected_time of the batch's pickups; date converted = batch.created_at
---   Feedstock    source = the bins of the batch's pickups (batch_source); starting UCO = batch.liters;
---                initial FFA = the latest Feedstock 'Free fatty acid (FFA)' test_record; appearance = batch.feedstock_appearance
---   Esterification / Transesterification   = batch_process_step (below), what was actually done to the batch
---   Output       biodiesel and glycerol yield = batch columns; post-lab FFA = the latest Biodiesel 'Free fatty acid (FFA)'
---                test_record; FAME conversion = biodiesel_liters / liters (derived, never stored)
--- includes/batch_profile.php assembles it. Lab results with a limit stay in test_record, so nothing is typed twice.
-
--- BATCH_PROCESS_STEP: the settings an operator used for one reaction step on one batch. A batch has at most one row per
--- step, and none for esterification when the oil did not need the pre-treatment (low FFA, single-step processing).
--- The transesterification-only settings and ffa_after are NULL on the other step (enforced below and in save_batch_process()).
--- When the admin's Testing Records Configuration module exists, these fixed columns can become configurable fields.
-CREATE TABLE IF NOT EXISTS batch_process_step (
-    step_id      INT UNSIGNED NOT NULL AUTO_INCREMENT,
-    batch_id     INT UNSIGNED NOT NULL,
-    step         ENUM('esterification','transesterification') NOT NULL,
-    catalyst     VARCHAR(40)  NOT NULL,                    -- e.g. 'H2SO4', 'KOH'
-    catalyst_g   DECIMAL(8,2) NOT NULL,                    -- grams
-    alcohol      VARCHAR(40)  NOT NULL,                    -- e.g. 'Methanol'
-    alcohol_l    DECIMAL(8,2) NOT NULL,                    -- litres
-    ffa_after    DECIMAL(6,3) NULL,                        -- esterification only: FFA % after pre-treatment
-    molar_ratio  DECIMAL(5,2) NULL,                        -- transesterification only: alcohol to oil, 6.00 = 6:1
-    temperature_c DECIMAL(5,1) NULL,                       -- transesterification only
-    duration_min SMALLINT UNSIGNED NULL,                   -- transesterification only: reaction time
-    agitation_rpm SMALLINT UNSIGNED NULL,                  -- transesterification only
-    settling_h   DECIMAL(4,1) NULL,                        -- transesterification only
-    recorded_by  INT UNSIGNED NOT NULL,                    -- the operator or admin (user_credentials)
-    recorded_at  DATETIME     NOT NULL,
-    PRIMARY KEY (step_id),
-    UNIQUE KEY uq_batch_step (batch_id, step),
-    CONSTRAINT ck_step_amounts CHECK (catalyst_g >= 0 AND alcohol_l >= 0),
-    CONSTRAINT ck_step_ester   CHECK (step = 'esterification' OR ffa_after IS NULL),
-    CONSTRAINT ck_step_trans   CHECK (step = 'transesterification' OR (molar_ratio IS NULL AND temperature_c IS NULL AND duration_min IS NULL AND agitation_rpm IS NULL AND settling_h IS NULL)),
-    CONSTRAINT fk_step_batch FOREIGN KEY (batch_id)    REFERENCES batch (batch_id) ON DELETE CASCADE,
-    CONSTRAINT fk_step_user  FOREIGN KEY (recorded_by) REFERENCES user_credentials (credential_id)
-) ENGINE=InnoDB;
-
 -- ASSOCIATIVE ENTITY  batch <-> pickup_request
 -- A batch only exists because of pickups: it is made from one or more of them, and one pickup can feed several batches
--- (many-to-many). `liters` is how much of that pickup's oil went into that batch. batch.liters is the sum of its rows.
+-- (many-to-many). `liters` is how much of that pickup's oil went into that batch. A batch's litres are the sum of its rows (view v_batch).
 -- How much of a pickup is still unused is never stored: it is pickup_collected_volume minus the sum of its rows here
 -- (view v_pickup_remaining), so it falls by itself as batches are made. create_batch() refuses to take more than is left.
 -- The source bins of a batch are the bins of its pickups (view v_batch_source).
 CREATE TABLE IF NOT EXISTS batch_source (
-    id        INT UNSIGNED  NOT NULL AUTO_INCREMENT,
     batch_id  INT UNSIGNED  NOT NULL,
     pickup_id INT UNSIGNED  NOT NULL,
     liters    DECIMAL(8,2)  NOT NULL,                      -- litres of this pickup used by this batch
-    PRIMARY KEY (id),
-    UNIQUE KEY uq_batch_pickup (batch_id, pickup_id),      -- a pickup is listed once per batch
+    PRIMARY KEY (batch_id, pickup_id),                     -- a pickup is listed once per batch
     KEY ix_source_pickup (pickup_id),
     CONSTRAINT ck_source_liters CHECK (liters > 0),
     CONSTRAINT fk_source_batch  FOREIGN KEY (batch_id)  REFERENCES batch (batch_id) ON DELETE CASCADE,
@@ -395,6 +349,12 @@ CREATE TABLE IF NOT EXISTS operator_activity (
 
 /* ---------- Views: put the split data back together for the pages ---------- */
 
+-- A batch with its litres, worked out from what went into it.
+CREATE OR REPLACE VIEW v_batch AS
+SELECT b.batch_id, b.batch_code, b.stage, b.created_by, b.created_at, b.updated_at,
+       COALESCE((SELECT SUM(s.liters) FROM batch_source s WHERE s.batch_id = b.batch_id), 0) AS liters
+  FROM batch b;
+
 -- Source bins of a batch: the bins of the pickups it was made from.
 CREATE OR REPLACE VIEW v_batch_source AS
 SELECT DISTINCT bs.batch_id, pr.pickup_bin_id AS bin_id
@@ -414,3 +374,14 @@ SELECT p.pickup_id, p.pickup_collected_volume AS collected,
   FROM pickup_request p LEFT JOIN batch_source bs ON bs.pickup_id = p.pickup_id
  WHERE p.pickup_status = 'collected' AND p.pickup_collected_volume IS NOT NULL
  GROUP BY p.pickup_id, p.pickup_collected_volume;
+
+CREATE TABLE IF NOT EXISTS test_record_history (
+    history_id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    test_id    INT UNSIGNED NOT NULL,
+    action     VARCHAR(10)  NOT NULL,
+    reason     VARCHAR(255) NOT NULL,
+    snapshot   TEXT         NOT NULL,
+    changed_by INT UNSIGNED NOT NULL,
+    changed_at DATETIME     NOT NULL,
+    KEY ix_history_test (test_id, history_id)
+) ENGINE=InnoDB;

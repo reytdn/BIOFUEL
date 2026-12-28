@@ -20,7 +20,7 @@ require __DIR__ . '/../includes/portal_top.php';
         <?php foreach ($rows as $b): ?>
           <tr data-href="batch.php?code=<?= h(urlencode($b['code'])) ?>">
             <td class="code-cell"><?= h($b['code']) ?></td><td><?= h($b['bins'] ? implode(', ', $b['bins']) : '—') ?></td>
-            <td><?= h(fmt_num($b['liters'])) ?> L</td><td><?= h(fmt_day($b['created_at'])) ?></td><td><?= h($b['test_label']) ?></td>
+            <td><?= h(fmt_num($b['liters'] * LITERS_TO_KG)) ?> kg</td><td><?= h(fmt_day($b['created_at'])) ?></td><td><?= h($b['test_label']) ?></td>
             <td><?= pill($b['stage_name'], $b['released'] ? 'mint' : '') ?></td>
           </tr>
         <?php endforeach; ?>

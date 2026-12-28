@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../../includes/operator.php';
+require_once __DIR__ . '/../../includes/batch_process.php';
 
 // POST {"action": "...", ...}  ->  {"message": "..."}
 run_api(function () {
@@ -42,6 +43,9 @@ run_api(function () {
             break;
         case 'batch_advance':
             $message = advance_batch($id, (int) ($in['stage'] ?? -1), $user['id']);
+            break;
+        case 'batch_process':
+            $message = save_batch_process($user['id'], strtoupper((string) ($in['code'] ?? '')), $in);
             break;
         case 'test_save':
             $message = save_test_record($user['id'], $in);

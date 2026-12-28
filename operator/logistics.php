@@ -29,11 +29,25 @@ require __DIR__ . '/../includes/portal_top.php';
       <?php if ($view === 'pickups'): ?><button type="button" class="btn soft" data-export="pickupTable" data-file="pickups">Export</button><button type="button" class="btn soft" data-op="pickup">Log pickup</button><button type="button" class="btn" data-op="pickup-request">Request pickup</button>
       <?php else: ?><button type="button" class="btn soft" data-export="orderTable" data-file="delivery-orders">Export</button><button type="button" class="btn" data-op="order-new">+ New order</button><?php endif; ?></div>
   </div>
+  <style>
+    .op-top { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 16px; margin-bottom: 20px; }
+    .op-top .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; }
+    .op-top .stats > :last-child { grid-column: 1 / -1; }
+    .op-map { position: relative; isolation: isolate; min-height: 320px; overflow: hidden; border-radius: 24px; background: #fff; }
+    #lgMap { position: absolute; inset: 0; }
+    #lgMap h2, #lgMap .map-filter { display: none; }
+    #lgMap > div:last-child { height: 100% !important; }
+    #lgMap .map-note { position: absolute; z-index: 1000; bottom: 24px; left: 14px; background: #fff; }
+    @media (max-width: 900px) { .op-top { grid-template-columns: minmax(0, 1fr); } }
+  </style>
 <?php if ($view === 'pickups'): ?>
+  <div class="op-top">
   <div class="stats three">
     <div class="stat plain"><span class="label">OPEN PICKUPS</span><span class="value"><b><?= count($pkOpen) ?></b></span><small><?= $pkNext ? h($pkNext['pickup_code'] . ' • ' . fmt_when($pkNext['pickup_scheduled_time'])) : 'Nothing scheduled' ?></small></div>
     <div class="stat plain"><span class="label">COLLECTED</span><span class="value"><b><?= $pkDone ?></b></span><small>This month</small></div>
     <div class="stat plain"><span class="label">LATE</span><span class="value"><b><?= $pkLate ?></b></span><small><?= $pkLate ? 'Open past the planned time' : 'Nothing late' ?></small></div>
+  </div>
+    <div class="op-map"><div id="lgMap" data-only="inbound"></div></div>
   </div>
   <section class="card">
     <div class="card-head"><h2>Pickup requests</h2><?= seg_links($pkOpts, $pk, 'pickups', 'Filter pickups', ['view' => 'pickups']) ?></div>
@@ -61,10 +75,13 @@ require __DIR__ . '/../includes/portal_top.php';
   </section>
 <?= page_data(['page' => 'pickups', 'bins' => bins_overview(), 'open_bins' => open_pickup_bins()]) ?>
 <?php else: ?>
+  <div class="op-top">
   <div class="stats three">
     <div class="stat plain"><span class="label">SCHEDULED</span><span class="value"><b><?= count($sched) ?></b></span><small><?= $next ? h($next['delivery_code'] . ' • ' . fmt_day($next['scheduled_date'])) : 'Nothing scheduled' ?></small></div>
     <div class="stat plain"><span class="label">IN TRANSIT</span><span class="value"><b><?= count($transit) ?></b></span><small><?= $transit ? h($transit[0]['delivery_code']) : 'Nothing on the road' ?></small></div>
     <div class="stat plain"><span class="label">DELIVERED</span><span class="value"><b><?= $done ?></b></span><small>This month</small></div>
+  </div>
+    <div class="op-map"><div id="lgMap" data-only="outbound"></div></div>
   </div>
   <div class="op-grid side">
     <section class="card">
@@ -92,4 +109,4 @@ $released = array_values(array_filter(batches_list('released'), fn ($b) => true)
 ?>
 <?= page_data(['page' => 'orders', 'released' => array_map(fn ($b) => ['code' => $b['code'], 'liters' => $b['liters']], $released), 'recipients' => recipients_list()['pilot'], 'today' => date('Y-m-d')]) ?>
 <?php endif; ?>
-<?php require __DIR__ . '/../includes/portal_bottom.php'; ?>
+<?php $scripts = array_merge($scripts ?? [], ['ops-map.js']); require __DIR__ . '/../includes/portal_bottom.php'; ?>

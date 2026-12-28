@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/accounts.php';
 require_once __DIR__ . '/helpers.php';
+require_once __DIR__ . '/mailer.php';
 
 const UM_ACCOUNT_LIMIT = 300;
 
@@ -94,13 +95,13 @@ function um_state(int $adminId, string $q, string $role, string $status): array
 
     /* --- access requests --- */
     $pending = $pdo->query(
-        "SELECT r.request_id, r.access_level, r.email, r.first_name, r.middle_name, r.last_name, r.suffix, r.created_at, f.affiliation_name
+        "SELECT r.request_id, f.access_level, r.email, r.first_name, r.middle_name, r.last_name, r.suffix, r.created_at, f.affiliation_name, r.contact_number
            FROM access_requests r JOIN affiliation f ON f.affiliation_id = r.affiliation_id
           WHERE r.status = 'pending' ORDER BY r.created_at"
     )->fetchAll();
 
     $recent = $pdo->query(
-        "SELECT r.request_id, r.access_level, r.email, r.first_name, r.middle_name, r.last_name, r.suffix, r.status,
+        "SELECT r.request_id, f.access_level, r.email, r.first_name, r.middle_name, r.last_name, r.suffix, r.status,
                 r.reviewed_at, r.reviewed_by, r.granted_credential_id, f.affiliation_name
            FROM access_requests r JOIN affiliation f ON f.affiliation_id = r.affiliation_id
           WHERE r.status <> 'pending' ORDER BY r.reviewed_at DESC, r.request_id DESC LIMIT 10"
@@ -138,12 +139,12 @@ function um_state(int $adminId, string $q, string $role, string $status): array
         $where[] = $statusSql[$status];
     }
     $whereSql = $where ? ' WHERE ' . implode(' AND ', $where) : '';
-    $from = " FROM user_credentials c JOIN ({$union}) p ON p.id = c.credential_id JOIN affiliation f ON f.affiliation_id = p.affiliation_id" . $whereSql;
+    $from = " FROM user_credentials c JOIN ({$union}) p ON p.id = c.credential_id JOIN affiliation f ON f.affiliation_id = p.affiliation_id LEFT JOIN donor_accounts d ON d.credential_id = c.credential_id" . $whereSql;
 
     $stmt = $pdo->prepare(
-        'SELECT c.credential_id, p.code AS account_code, c.email, c.access_level, c.is_active, c.must_change_password, c.last_login_at, c.created_at, c.failed_attempts,
+        'SELECT c.credential_id, p.code AS account_code, c.email, c.access_level, c.is_active, c.must_change_password, c.last_login_at, c.created_at, c.failed_attempts, c.needs_code,
                 (c.locked_until IS NOT NULL AND c.locked_until > NOW()) AS is_locked,
-                p.first_name, p.middle_name, p.last_name, p.suffix, p.affiliation_id, f.affiliation_name'
+                p.first_name, p.middle_name, p.last_name, p.suffix, p.affiliation_id, f.affiliation_name, d.contact_number'
         . $from . ' ORDER BY c.created_at DESC, c.credential_id LIMIT ' . UM_ACCOUNT_LIMIT
     );
     $stmt->execute($params);
@@ -171,6 +172,15 @@ function um_state(int $adminId, string $q, string $role, string $status): array
         $affiliations[$level] = affiliation_options($level);
     }
 
+    $donorGroups = [];
+    foreach ($pdo->query("SELECT affiliation_id, category FROM affiliation WHERE access_level = 'donor'")->fetchAll() as $r) {
+        $donorGroups[(int) $r['affiliation_id']] = $r['category'];
+    }
+    foreach ($affiliations['donor'] as &$a) {
+        $a['category'] = $donorGroups[$a['id']] ?? null;
+    }
+    unset($a);
+
     return [
         'me'      => $adminId,
         'summary' => [
@@ -179,7 +189,7 @@ function um_state(int $adminId, string $q, string $role, string $status): array
         ],
         'requests' => [
             'pending' => array_map(fn ($r) => ['id' => (int) $r['request_id'], 'level' => $r['access_level'], 'email' => $r['email'],
-                'affiliation' => $r['affiliation_name'], 'created_at' => $r['created_at']] + um_person($r), $pending),
+                'affiliation' => $r['affiliation_name'], 'contact' => $r['contact_number'], 'created_at' => $r['created_at']] + um_person($r), $pending),
             'recent'  => array_map(fn ($r) => ['id' => (int) $r['request_id'], 'level' => $r['access_level'], 'email' => $r['email'],
                 'affiliation' => $r['affiliation_name'], 'status' => $r['status'], 'reviewed_at' => $r['reviewed_at'],
                 'reviewed_by' => $nameOf($r['reviewed_by']), 'account_code' => $codeOf($r['granted_credential_id'])] + um_person($r), $recent),
@@ -198,6 +208,7 @@ function um_state(int $adminId, string $q, string $role, string $status): array
                 'id' => (int) $r['credential_id'], 'code' => $r['account_code'], 'email' => $r['email'], 'level' => $r['access_level'],
                 'active' => (int) $r['is_active'] === 1, 'locked' => (int) $r['is_locked'] === 1,
                 'must_change' => (int) $r['must_change_password'] === 1,
+                'unverified' => (int) $r['needs_code'] === 1, 'contact' => $r['contact_number'],
                 'affiliation' => $r['affiliation_name'], 'affiliation_id' => (int) $r['affiliation_id'],
                 'last_login_at' => $r['last_login_at'], 'created_at' => $r['created_at'],
             ] + um_person($r), $accountRows),
@@ -214,6 +225,12 @@ function um_state(int $adminId, string $q, string $role, string $status): array
 
 /* ---------- Access requests ---------- */
 
+function um_mail_note(string $result): string
+{
+    return ['sent' => 'An email was sent to them.', 'logged' => 'Email is not set up: the message is in storage/mail-outbox.php.'][$result]
+        ?? 'The email could not be sent, so tell them yourself.';
+}
+
 function um_approve_request(int $adminId, int $requestId): string
 {
     try {
@@ -221,7 +238,11 @@ function um_approve_request(int $adminId, int $requestId): string
     } catch (RuntimeException $e) {
         throw new ApiError($e->getMessage(), 409);
     }
-    return "Approved. The new account is {$code}.";
+    $s = db()->prepare('SELECT email, first_name FROM access_requests WHERE request_id = ?');
+    $s->execute([$requestId]);
+    $r = $s->fetch();
+    $mail = send_account_ready_email($r['email'], $r['first_name'], true);
+    return "Approved. The new account is {$code}. " . um_mail_note($mail);
 }
 
 function um_reject_request(int $adminId, int $requestId): string
@@ -349,6 +370,9 @@ function um_update_account(int $adminId, int $accountId, array $in): string
             [$table, $idCol] = ROLE_TABLE[$level];
             $pdo->prepare("UPDATE {$table} SET first_name = ?, middle_name = ?, last_name = ?, suffix = ?, affiliation_id = ? WHERE {$idCol} = ?")
                 ->execute([$person['first_name'], $person['middle_name'], $person['last_name'], $person['suffix'], $person['affiliation_id'], $accountId]);
+            if ($level === 'donor') {
+                $pdo->prepare('UPDATE donor_accounts SET contact_number = ? WHERE credential_id = ?')->execute([$person['contact_number'], $accountId]);
+            }
             $pdo->prepare('UPDATE user_credentials SET email = ? WHERE credential_id = ?')->execute([$email, $accountId]);
         });
     } catch (PDOException $e) {
@@ -363,6 +387,7 @@ function um_update_account(int $adminId, int $accountId, array $in): string
         if ($before['first_name'] !== $person['first_name'] || $before['middle_name'] !== $person['middle_name']
             || $before['last_name'] !== $person['last_name'] || $before['suffix'] !== $person['suffix']) { $changed[] = 'name'; }
         if ((int) $before['affiliation_id'] !== $person['affiliation_id']) { $changed[] = 'affiliation'; }
+        if ($before['contact_number'] !== $person['contact_number']) { $changed[] = 'contact number'; }
     }
     if ($email !== $acc['email']) { $changed[] = 'email'; }
 
@@ -380,18 +405,23 @@ function um_create_account(int $adminId, array $in): array
     if (!in_array($level, ACCESS_LEVELS, true)) {
         throw new ApiError('Choose a role.', 422);
     }
-    $in = um_resolve_affiliation($level, $in);
-    [$person, $err] = validate_person($in, $level);
-    if ($err !== null) {
-        throw new ApiError($err, 422);
-    }
+    $in    = um_resolve_affiliation($level, $in);
     $email = um_clean_email($in);
     $temp  = generate_temp_password();
+    $person = [];
 
     try {
-        $account = in_transaction(function (PDO $pdo) use ($level, $email, $temp, $person, $adminId) {
+        // One transaction: a new school / restaurant / stall is only kept if the account is created too.
+        $account = in_transaction(function (PDO $pdo) use ($level, $email, $temp, $in, &$person, $adminId) {
+            if ($level === 'donor' && ($in['affiliation_id'] ?? '') === 'new') {
+                $in['affiliation_id'] = um_add_affiliation($in);
+            }
+            [$person, $err] = validate_person($in, $level);
+            if ($err !== null) {
+                throw new ApiError($err, 422);
+            }
             $account = create_account($level, $email, password_hash($temp, PASSWORD_DEFAULT), $person);
-            $pdo->prepare('UPDATE user_credentials SET must_change_password = 1 WHERE credential_id = ?')->execute([$account['id']]);
+            $pdo->prepare('UPDATE user_credentials SET must_change_password = 1, needs_code = 1 WHERE credential_id = ?')->execute([$account['id']]);
             log_account_event($account['id'], $adminId, 'account_created', ucfirst($level) . ' account added by an admin');
             return $account;
         });
@@ -402,5 +432,28 @@ function um_create_account(int $adminId, array $in): array
         throw $e;
     }
 
-    return ['account_id' => $account['id'], 'code' => $account['code'], 'name' => $person['first_name'] . ' ' . $person['last_name'], 'temp_password' => $temp];
+    $mail = send_account_ready_email($email, $person['first_name'], false);
+
+    return ['mail_note' => um_mail_note($mail), 'account_id' => $account['id'], 'code' => $account['code'], 'name' => $person['first_name'] . ' ' . $person['last_name'], 'temp_password' => $temp];
+}
+
+/** A new school, restaurant or stall typed by the admin while adding a donor. Returns its affiliation id. */
+function um_add_affiliation(array $in): int
+{
+    $name     = normalize_name((string) ($in['new_affiliation'] ?? ''));
+    $category = (string) ($in['new_category'] ?? '');
+    if (mb_strlen($name) < 2 || mb_strlen($name) > 60) {
+        throw new ApiError('Enter the name of the school, restaurant or stall (2 to 60 characters).', 422);
+    }
+    if (!in_array($category, ['school', 'restaurant', 'stall'], true)) {
+        throw new ApiError('Choose whether it is a school, restaurant or stall.', 422);
+    }
+    $pdo = db();
+    $s = $pdo->prepare("SELECT affiliation_id FROM affiliation WHERE access_level = 'donor' AND affiliation_name = ?");
+    $s->execute([$name]);
+    if ($s->fetchColumn()) {
+        throw new ApiError('That name is already in the list. Choose it from the dropdown.', 409);
+    }
+    $pdo->prepare("INSERT INTO affiliation (access_level, affiliation_name, sort_order, category) VALUES ('donor', ?, 100, ?)")->execute([$name, $category]);
+    return (int) $pdo->lastInsertId();
 }

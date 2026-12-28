@@ -48,7 +48,7 @@ function adviser_dashboard(string $group, int $days, int $viewerId = 0): array
     $status = test_status_sql('t');
 
     // All-time counts.
-    $r = $pdo->query("SELECT COUNT(*) AS n, COALESCE(SUM($status = 'pass'), 0) AS p, COALESCE(SUM($status = 'fail'), 0) AS f FROM test_record t")->fetch();
+    $r = $pdo->query("SELECT COUNT(*) AS n, COALESCE(SUM($status = 'pass'), 0) AS p, COALESCE(SUM($status = 'fail'), 0) AS f FROM v_test_record t")->fetch();
     $stats = ['records' => (int) $r['n'], 'passed' => (int) $r['p'], 'failed' => (int) $r['f']];
 
     // Batches that have not been released, oldest first. "Current" = no newer record of the same test on the same batch.
@@ -59,8 +59,10 @@ function adviser_dashboard(string $group, int $days, int $viewerId = 0): array
                 (SELECT GROUP_CONCAT(DISTINCT bn.bin_code ORDER BY bn.bin_code SEPARATOR ', ')
                    FROM batch_source bs JOIN pickup_request p ON p.pickup_id = bs.pickup_id JOIN bin bn ON bn.bin_id = p.pickup_bin_id
                   WHERE bs.batch_id = b.batch_id) AS source,
-                (SELECT COUNT(*) FROM test_record t WHERE t.tested_batch_id = b.batch_id AND NOT EXISTS (SELECT 1 FROM test_record n WHERE $same)) AS done,
-                (SELECT COUNT(*) FROM test_record t WHERE t.tested_batch_id = b.batch_id AND $status = 'fail' AND NOT EXISTS (SELECT 1 FROM test_record n WHERE $same)) AS failing
+                (SELECT COUNT(DISTINCT t.parameter_id) FROM v_test_record t JOIN test_parameter q ON q.parameter_id = t.parameter_id
+                  WHERE t.tested_batch_id = b.batch_id AND q.is_required = 1) AS done,
+                (SELECT decision FROM batch_decision x WHERE x.batch_id = b.batch_id) AS decision,
+                (SELECT COUNT(*) FROM v_test_record t WHERE t.tested_batch_id = b.batch_id AND $status = 'fail' AND NOT EXISTS (SELECT 1 FROM v_test_record n WHERE $same)) AS failing
            FROM batch b WHERE b.stage < ? ORDER BY b.created_at, b.batch_id LIMIT " . ADVISER_BATCH_LIMIT
     );
     $s->execute([BATCH_RELEASE_STAGE]);
@@ -68,10 +70,10 @@ function adviser_dashboard(string $group, int $days, int $viewerId = 0): array
         'code'         => $b['batch_code'],
         'source'       => $b['source'] ?? '',
         'tests_done'   => (int) $b['done'],
-        'tests_total'  => BATCH_REQUIRED_TESTS,
+        'tests_total'  => batch_required_tests(),
         'failing'      => (int) $b['failing'],
         'waiting_days' => max(0, (int) floor((time() - strtotime($b['created_at'])) / 86400)),
-        'status'       => 'pending',   // 'on_hold' needs a stored decision, which comes with the review feature
+        'status'       => $b['decision'] ?? 'pending',   // the admin's clearance decision (batch_decision)
     ], $s->fetchAll());
 
     // Latest failed tests.
@@ -80,7 +82,7 @@ function adviser_dashboard(string $group, int $days, int $viewerId = 0): array
         'value' => trim_decimal($f['test_result']), 'unit' => (string) $f['test_unit'],
     ], $pdo->query(
         "SELECT t.test_parameter, t.test_result, t.test_unit, t.created_at, b.batch_code
-           FROM test_record t JOIN batch b ON b.batch_id = t.tested_batch_id
+           FROM v_test_record t JOIN batch b ON b.batch_id = t.tested_batch_id
           WHERE $status = 'fail' ORDER BY t.created_at DESC, t.test_id DESC LIMIT 5"
     )->fetchAll());
 
@@ -90,14 +92,14 @@ function adviser_dashboard(string $group, int $days, int $viewerId = 0): array
     $events = [];
     foreach ($pdo->query(
         "SELECT $person AS who, t.created_by AS uid, b.batch_code, COUNT(*) AS n, MAX(t.created_at) AS at
-           FROM test_record t JOIN batch b ON b.batch_id = t.tested_batch_id " . sprintf($joins, 't.created_by') . "
+           FROM v_test_record t JOIN batch b ON b.batch_id = t.tested_batch_id " . sprintf($joins, 't.created_by') . "
           GROUP BY t.created_by, b.batch_id, DATE(t.created_at), who, b.batch_code ORDER BY at DESC LIMIT 5"
     )->fetchAll() as $e) {
         $events[] = ['text' => ((int) $e['uid'] === $viewerId ? 'You' : $e['who']) . ' recorded ' . $e['n'] . ' test' . ($e['n'] == 1 ? '' : 's') . ' on ' . $e['batch_code'], 'at' => $e['at']];
     }
     foreach ($pdo->query(
         "SELECT $person AS who, r.author_id AS uid, b.batch_code, r.created_at AS at
-           FROM test_remark r JOIN test_record t ON t.test_id = r.test_id JOIN batch b ON b.batch_id = t.tested_batch_id " . sprintf($joins, 'r.author_id') . "
+           FROM test_remark r JOIN v_test_record t ON t.test_id = r.test_id JOIN batch b ON b.batch_id = t.tested_batch_id " . sprintf($joins, 'r.author_id') . "
           ORDER BY r.created_at DESC, r.remark_id DESC LIMIT 5"
     )->fetchAll() as $e) {
         $events[] = ['text' => ((int) $e['uid'] === $viewerId ? 'You' : $e['who']) . ' added a remark on ' . $e['batch_code'], 'at' => $e['at']];
@@ -107,7 +109,7 @@ function adviser_dashboard(string $group, int $days, int $viewerId = 0): array
 
     // Passing rate per label of the chosen group, over the last $days days.
     $col = ADVISER_RATE_COLUMN[$group];
-    $s = $pdo->prepare("SELECT t.$col AS k, COUNT(*) AS n, SUM($status = 'pass') AS p FROM test_record t WHERE t.created_at >= ? GROUP BY t.$col");
+    $s = $pdo->prepare("SELECT t.$col AS k, COUNT(*) AS n, SUM($status = 'pass') AS p FROM v_test_record t WHERE t.created_at >= ? GROUP BY t.$col");
     $s->execute([date('Y-m-d H:i:s', strtotime("-{$days} days"))]);
     $byKey = [];
     foreach ($s->fetchAll() as $r) {

@@ -4,30 +4,28 @@ declare(strict_types=1);
 /**
  * Batch profile, history and report (adviser Batch History and Reports pages).
  *
- * The "profile" of a batch is NOT a table: it is put together from what is already stored, so nothing is typed twice.
- *   General      date collected  = collected time of the batch's pickups (batch_source -> pickup_request)
- *                date converted  = batch.created_at
- *   Feedstock    source          = the bins of those pickups
- *                starting UCO    = batch.liters;  appearance = batch.feedstock_appearance
- *                initial FFA     = latest Feedstock 'Free fatty acid (FFA)' test_record
- *   Esterification, Transesterification = batch_process_step (the settings used)
- *   Output       biodiesel / glycerol yield = batch columns; post-lab FFA = latest Biodiesel 'Free fatty acid (FFA)' test_record;
- *                FAME conversion = biodiesel_liters / liters (worked out, never stored)
- * Tables: database/portal.sql. Pass or fail comes from test_status_sql() (includes/testing.php).
+ * Read-only. It shows what the admin records under Testing Records > Batches:
+ *   batch_profile (appearance, yields), batch_step + batch_reagent (process), v_test_record (FFA), batch_source (pickups).
+ * Oil and yields are shown in kg, the same unit the admin enters them in.
  */
 
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/helpers.php';
 require_once __DIR__ . '/testing.php';
-
-/** The test_record parameter the profile reads its two FFA figures from. Becomes configuration with the admin's Testing Records module. */
-const PROFILE_FFA_PARAMETER = 'Free fatty acid (FFA)';
+require_once __DIR__ . '/bins.php';   // LITERS_TO_KG
 
 const HISTORY_PER_PAGE = 9;
 const HISTORY_RANGES   = [7, 30, 90, 365, 0];   // days back (by date converted); 0 = all time
 
-/** batch.stage => [label shown, pill class]. 0 Intake, 1 Processing, 2 Release (see batch_stage). */
-const BATCH_STAGE_UI = [0 => ['Intake', 'tag-pending'], 1 => ['Processing', 'tag-hold'], 2 => ['Released', 'tag-ok']];
+/** Clearance (the same four values as the admin's Testing Records > Batches) => [label shown, pill class]. */
+const BATCH_STATUS_UI = ['pending' => ['Pending', 'tag-pending'], 'on_hold' => ['On Hold', 'tag-hold'], 'released' => ['Released', 'tag-ok'], 'rejected' => ['Rejected', 'tag-fail']];
+
+/** SQL: a batch's clearance. Released = stage Release; On Hold / Rejected = a batch_decision row; otherwise Pending. */
+function batch_clearance_sql(string $b = 'b'): string
+{
+    return "(CASE WHEN {$b}.stage = " . BATCH_RELEASE_STAGE . " THEN 'released'
+                  ELSE COALESCE((SELECT d.decision FROM batch_decision d WHERE d.batch_id = {$b}.batch_id), 'pending') END)";
+}
 
 /** '56.40' -> '56.4', null stays null */
 function dec_or_null(mixed $v): ?string
@@ -35,13 +33,19 @@ function dec_or_null(mixed $v): ?string
     return $v === null ? null : trim_decimal((string) $v);
 }
 
-/** FAME conversion in percent (biodiesel yield over starting UCO), or null until a yield is recorded. */
-function fame_conversion(mixed $biodiesel, mixed $liters): ?string
+/** Stored litres -> kg, one decimal. */
+function uco_kg(mixed $liters): string
 {
-    if ($biodiesel === null || (float) $liters <= 0) {
+    return trim_decimal(number_format((float) $liters * LITERS_TO_KG, 2, '.', ''));
+}
+
+/** FAME conversion in percent (biodiesel kg over starting UCO kg), or null until a yield is recorded. */
+function fame_conversion(mixed $biodieselKg, mixed $liters): ?string
+{
+    if ($biodieselKg === null || (float) $liters <= 0) {
         return null;
     }
-    return trim_decimal(number_format(100 * (float) $biodiesel / (float) $liters, 1, '.', ''));
+    return trim_decimal(number_format(100 * (float) $biodieselKg / ((float) $liters * LITERS_TO_KG), 0, '.', ''));
 }
 
 /** SQL: the bins a batch was made from, comma separated. */
@@ -55,9 +59,9 @@ function batch_sources_sql(string $b = 'b'): string
 /** SQL: the latest result of the profile's FFA test in one category. */
 function batch_ffa_sql(string $category, string $b = 'b'): string
 {
-    $cat = $category === 'Biodiesel' ? 'Biodiesel' : 'Feedstock';
-    $par = db()->quote(PROFILE_FFA_PARAMETER);
-    return "(SELECT t.test_result FROM test_record t WHERE t.tested_batch_id = {$b}.batch_id AND t.test_category = '{$cat}' AND t.test_parameter = {$par}
+    // Both FFA figures are tests flagged in Configuration (test_parameter.batch_field): 'ffa' = initial FFA of the oil, 'post_ffa' = FFA of the finished biodiesel.
+    $match = "t.batch_field = '" . ($category === 'Biodiesel' ? 'post_ffa' : 'ffa') . "'";
+    return "(SELECT t.test_result FROM v_test_record t WHERE t.tested_batch_id = {$b}.batch_id AND {$match}
               ORDER BY t.created_at DESC, t.test_id DESC LIMIT 1)";
 }
 
@@ -65,50 +69,56 @@ function batch_ffa_sql(string $category, string $b = 'b'): string
  * The full profile of one batch (null if there is no such batch).
  *   code, status [stage, label, tone],
  *   general      [collected_from, collected_to (Y-m-d or null), converted (Y-m-d)]
- *   feedstock    [sources[], starting_l, initial_ffa, appearance]
+ *   feedstock    [sources[], starting_kg, initial_ffa, appearance]
  *   esterification, transesterification   null when that step was not done, else the step's settings
- *   output       [biodiesel_l, glycerol_l, post_ffa, conversion]       (null = not recorded yet)
+ *   output       [biodiesel_kg, glycerol_kg, post_ffa, conversion]       (null = not recorded yet)
  */
 function batch_profile(string $code): ?array
 {
     $pdo = db();
     $s = $pdo->prepare(
-        'SELECT b.batch_id, b.batch_code, b.liters, b.stage, b.created_at, b.feedstock_appearance, b.biodiesel_liters, b.glycerol_liters,
+        'SELECT b.batch_id, b.batch_code, b.liters, b.stage, ' . batch_clearance_sql() . ' AS clearance, b.created_at, p.appearance, p.biodiesel_kg, p.glycerol_kg,
                 ' . batch_sources_sql() . ' AS sources,
                 (SELECT MIN(pr.pickup_collected_time) FROM batch_source bs JOIN pickup_request pr ON pr.pickup_id = bs.pickup_id WHERE bs.batch_id = b.batch_id) AS collected_from,
                 (SELECT MAX(pr.pickup_collected_time) FROM batch_source bs JOIN pickup_request pr ON pr.pickup_id = bs.pickup_id WHERE bs.batch_id = b.batch_id) AS collected_to,
                 ' . batch_ffa_sql('Feedstock') . ' AS initial_ffa,
                 ' . batch_ffa_sql('Biodiesel') . ' AS post_ffa
-           FROM batch b WHERE b.batch_code = ?'
+           FROM v_batch b LEFT JOIN batch_profile p ON p.batch_id = b.batch_id WHERE b.batch_code = ?'
     );
     $s->execute([$code]);
     $b = $s->fetch();
     if (!$b) {
         return null;
     }
-    [$label, $tone] = BATCH_STAGE_UI[(int) $b['stage']] ?? ['Unknown', 'tag-pending'];
+    [$label, $tone] = BATCH_STATUS_UI[$b['clearance']] ?? ['Unknown', 'tag-pending'];
 
     $steps = ['esterification' => null, 'transesterification' => null];
-    $q = $pdo->prepare('SELECT * FROM batch_process_step WHERE batch_id = ?');
+    $q = $pdo->prepare('SELECT * FROM batch_step WHERE batch_id = ?');
     $q->execute([$b['batch_id']]);
     foreach ($q->fetchAll() as $r) {
         $steps[$r['step']] = [
-            'catalyst'     => $r['catalyst'],
-            'catalyst_g'   => dec_or_null($r['catalyst_g']),
-            'alcohol'      => $r['alcohol'],
-            'alcohol_l'    => dec_or_null($r['alcohol_l']),
-            'ffa_after'    => dec_or_null($r['ffa_after']),
+            'catalyst'     => null, 'catalyst_g' => null, 'alcohol' => null, 'alcohol_l' => null,
+            'ffa_after'    => dec_or_null($r['resulting_ffa']),
             'molar_ratio'  => dec_or_null($r['molar_ratio']),
             'temperature'  => dec_or_null($r['temperature_c']),
-            'duration_min' => $r['duration_min'] === null ? null : (int) $r['duration_min'],
-            'agitation'    => $r['agitation_rpm'] === null ? null : (int) $r['agitation_rpm'],
+            'duration_min' => dec_or_null($r['time_min']),
+            'agitation'    => dec_or_null($r['agitation_rpm']),
             'settling_h'   => dec_or_null($r['settling_h']),
         ];
+    }
+    $q = $pdo->prepare('SELECT br.step, br.amount, g.reagent_name, g.reagent_kind FROM batch_reagent br
+                          JOIN reagent g ON g.reagent_id = br.reagent_id WHERE br.batch_id = ? ORDER BY g.reagent_id');
+    $q->execute([$b['batch_id']]);
+    foreach ($q->fetchAll() as $r) {
+        if ($steps[$r['step']] !== null) {
+            $steps[$r['step']][$r['reagent_kind']] = $r['reagent_name'];
+            $steps[$r['step']][$r['reagent_kind'] === 'catalyst' ? 'catalyst_g' : 'alcohol_l'] = dec_or_null($r['amount']);
+        }
     }
 
     return [
         'code'   => $b['batch_code'],
-        'status' => ['stage' => (int) $b['stage'], 'label' => $label, 'tone' => $tone],
+        'status' => ['stage' => (int) $b['stage'], 'clearance' => $b['clearance'], 'label' => $label, 'tone' => $tone],
         'general' => [
             'collected_from' => $b['collected_from'] === null ? null : substr($b['collected_from'], 0, 10),
             'collected_to'   => $b['collected_to'] === null ? null : substr($b['collected_to'], 0, 10),
@@ -116,27 +126,27 @@ function batch_profile(string $code): ?array
         ],
         'feedstock' => [
             'sources'    => $b['sources'] === null ? [] : explode(',', $b['sources']),
-            'starting_l' => trim_decimal((string) $b['liters']),
+            'starting_kg' => uco_kg($b['liters']),
             'initial_ffa' => dec_or_null($b['initial_ffa']),
-            'appearance' => $b['feedstock_appearance'],
+            'appearance' => $b['appearance'],
         ],
         'esterification'       => $steps['esterification'],
         'transesterification'  => $steps['transesterification'],
         'output' => [
-            'biodiesel_l' => dec_or_null($b['biodiesel_liters']),
-            'glycerol_l'  => dec_or_null($b['glycerol_liters']),
+            'biodiesel_kg' => dec_or_null($b['biodiesel_kg']),
+            'glycerol_kg'  => dec_or_null($b['glycerol_kg']),
             'post_ffa'    => dec_or_null($b['post_ffa']),
-            'conversion'  => fame_conversion($b['biodiesel_liters'], $b['liters']),
+            'conversion'  => fame_conversion($b['biodiesel_kg'], $b['liters']),
         ],
     ];
 }
 
 /**
  * One page of the batch history, newest conversion first, plus the profile of the batch to show on the right.
- *   $q       part of a batch code; $days one of HISTORY_RANGES (by date converted); $source a bin code or ''; $stage '0'|'1'|'2' or ''
+ *   $q       part of a batch code; $days one of HISTORY_RANGES (by date converted); $source a bin code or ''; $stage a clearance (pending|on_hold|released|rejected) or ''
  *   $select  batch code to show in the detail panel (default: the first row of the page); with $page = 0 the list opens on its page
  * Returns [rows[], total, page, pages, per_page, sources[], profile].
- *   rows[]  code, source[], converted, starting_l, ffa, biodiesel_l, conversion, status[stage,label,tone]
+ *   rows[]  code, source[], converted, starting_kg, ffa, biodiesel_kg, conversion, status[stage,label,tone]
  */
 function batch_history(string $q, int $days, string $source, string $stage, int $page, string $select = ''): array
 {
@@ -159,9 +169,9 @@ function batch_history(string $q, int $days, string $source, string $stage, int 
                              WHERE bs.batch_id = b.batch_id AND bn.bin_code = ?)';
         $args[]  = $source;
     }
-    if ($stage !== '' && isset(BATCH_STAGE_UI[(int) $stage]) && ctype_digit($stage)) {
-        $where[] = 'b.stage = ?';
-        $args[]  = (int) $stage;
+    if ($stage !== '' && isset(BATCH_STATUS_UI[$stage])) {
+        $where[] = batch_clearance_sql() . ' = ?';
+        $args[]  = $stage;
     }
     $filter = $where ? 'WHERE ' . implode(' AND ', $where) : '';
 
@@ -179,21 +189,21 @@ function batch_history(string $q, int $days, string $source, string $stage, int 
     $page  = min(max(1, $page), $pages);
 
     $s = $pdo->prepare(
-        'SELECT b.batch_code, b.liters, b.stage, b.created_at, b.biodiesel_liters, ' . batch_sources_sql() . ' AS sources, ' . batch_ffa_sql('Feedstock') . " AS ffa
-           FROM batch b {$filter} ORDER BY b.created_at DESC, b.batch_id DESC LIMIT " . HISTORY_PER_PAGE . ' OFFSET ' . (($page - 1) * HISTORY_PER_PAGE)
+        'SELECT b.batch_code, b.liters, b.stage, ' . batch_clearance_sql() . ' AS clearance, b.created_at, p.biodiesel_kg, ' . batch_sources_sql() . ' AS sources, ' . batch_ffa_sql('Feedstock') . " AS ffa
+           FROM v_batch b LEFT JOIN batch_profile p ON p.batch_id = b.batch_id {$filter} ORDER BY b.created_at DESC, b.batch_id DESC LIMIT " . HISTORY_PER_PAGE . ' OFFSET ' . (($page - 1) * HISTORY_PER_PAGE)
     );
     $s->execute($args);
     $rows = array_map(function ($b) {
-        [$label, $tone] = BATCH_STAGE_UI[(int) $b['stage']] ?? ['Unknown', 'tag-pending'];
+        [$label, $tone] = BATCH_STATUS_UI[$b['clearance']] ?? ['Unknown', 'tag-pending'];
         return [
             'code'        => $b['batch_code'],
             'source'      => $b['sources'] === null ? [] : explode(',', $b['sources']),
             'converted'   => substr($b['created_at'], 0, 10),
-            'starting_l'  => trim_decimal((string) $b['liters']),
+            'starting_kg' => uco_kg($b['liters']),
             'ffa'         => dec_or_null($b['ffa']),
-            'biodiesel_l' => dec_or_null($b['biodiesel_liters']),
-            'conversion'  => fame_conversion($b['biodiesel_liters'], $b['liters']),
-            'status'      => ['stage' => (int) $b['stage'], 'label' => $label, 'tone' => $tone],
+            'biodiesel_kg' => dec_or_null($b['biodiesel_kg']),
+            'conversion'  => fame_conversion($b['biodiesel_kg'], $b['liters']),
+            'status'      => ['stage' => (int) $b['stage'], 'clearance' => $b['clearance'], 'label' => $label, 'tone' => $tone],
         ];
     }, $s->fetchAll());
 
@@ -242,9 +252,9 @@ function batch_report(string $code, array $categories, string $status, int $days
         "SELECT t.test_id, t.test_code, t.test_category, t.biodiesel_blend, t.test_parameter, t.test_method, t.test_standard,
                 t.test_result, t.test_unit, t.test_limit, t.limit_unit, t.limit_type, t.created_at, {$st} AS status,
                 (SELECT COUNT(*) FROM test_remark r WHERE r.test_id = t.test_id) AS remark_count
-           FROM test_record t
+           FROM v_test_record t
           WHERE t.tested_batch_id = ?
-            AND NOT EXISTS (SELECT 1 FROM test_record n WHERE n.tested_batch_id = t.tested_batch_id AND n.test_category = t.test_category
+            AND NOT EXISTS (SELECT 1 FROM v_test_record n WHERE n.tested_batch_id = t.tested_batch_id AND n.test_category = t.test_category
                               AND n.biodiesel_blend <=> t.biodiesel_blend AND n.test_parameter = t.test_parameter AND n.test_id > t.test_id)
           ORDER BY FIELD(t.test_category, 'Feedstock', 'Biodiesel', 'Engine', 'Emissions'), FIELD(t.biodiesel_blend, 'B5', 'B10', 'B20', 'B100'), t.test_parameter"
     );
@@ -275,7 +285,7 @@ function batch_report(string $code, array $categories, string $status, int $days
         'SELECT r.remark_id, r.test_id, r.author_id, r.body, r.created_at, u.access_level, t.test_parameter, t.test_code,
                 COALESCE(CONCAT(ad.first_name, \' \', ad.last_name), CONCAT(op.first_name, \' \', op.last_name), CONCAT(am.first_name, \' \', am.last_name)) AS author
            FROM test_remark r
-           JOIN test_record t ON t.test_id = r.test_id
+           JOIN v_test_record t ON t.test_id = r.test_id
            JOIN user_credentials u ON u.credential_id = r.author_id
            LEFT JOIN adviser_accounts  ad ON ad.credential_id = r.author_id
            LEFT JOIN operator_accounts op ON op.credential_id = r.author_id
@@ -290,89 +300,4 @@ function batch_report(string $code, array $categories, string $status, int $days
     ], $s->fetchAll());
 
     return ['profile' => $profile, 'counts' => $counts, 'tests' => $tests, 'remarks' => $thread];
-}
-
-/* ---------- Recording the process (for the operator pages to call; the adviser pages only read) ---------- */
-
-/** A number in range or an ApiError. */
-function process_number(array $in, string $key, string $label, float $min, float $max, bool $required = true): ?float
-{
-    $v = $in[$key] ?? '';
-    if ($v === '' || $v === null) {
-        if ($required) {
-            throw new ApiError("Enter {$label}.", 422);
-        }
-        return null;
-    }
-    if (!is_numeric($v) || (float) $v < $min || (float) $v > $max) {
-        throw new ApiError(ucfirst($label) . " must be a number from {$min} to {$max}.", 422);
-    }
-    return (float) $v;
-}
-
-/**
- * Records (or corrects) one reaction step of a batch. $step is 'esterification' or 'transesterification'.
- * $in: catalyst, catalyst_g, alcohol, alcohol_l; esterification adds ffa_after (optional);
- * transesterification adds molar_ratio, temperature, duration_min, agitation, settling_h (all required).
- */
-function save_process_step(int $userId, string $batchCode, string $step, array $in): string
-{
-    if ($step !== 'esterification' && $step !== 'transesterification') {
-        throw new ApiError('Choose esterification or transesterification.', 422);
-    }
-    $text = function (string $k, string $label) use ($in): string {
-        $v = trim((string) ($in[$k] ?? ''));
-        if ($v === '' || mb_strlen($v) > 40) {
-            throw new ApiError("Enter {$label} (up to 40 characters).", 422);
-        }
-        return $v;
-    };
-    $catalyst = $text('catalyst', 'the catalyst');
-    $alcohol  = $text('alcohol', 'the alcohol');
-    $catG     = process_number($in, 'catalyst_g', 'the catalyst amount in grams', 0, 100000);
-    $alcL     = process_number($in, 'alcohol_l', 'the alcohol amount in litres', 0, 100000);
-    $ester    = $step === 'esterification';
-    $ffa      = $ester ? process_number($in, 'ffa_after', 'the FFA after esterification', 0, 100, false) : null;
-    $ratio    = $ester ? null : process_number($in, 'molar_ratio', 'the molar ratio', 0.1, 100);
-    $temp     = $ester ? null : process_number($in, 'temperature', 'the temperature in °C', 0, 200);
-    $mins     = $ester ? null : process_number($in, 'duration_min', 'the reaction time in minutes', 1, 10000);
-    $rpm      = $ester ? null : process_number($in, 'agitation', 'the agitation in RPM', 0, 10000);
-    $settle   = $ester ? null : process_number($in, 'settling_h', 'the settling time in hours', 0, 999);
-
-    return in_transaction(function (PDO $pdo) use ($userId, $batchCode, $step, $catalyst, $alcohol, $catG, $alcL, $ffa, $ratio, $temp, $mins, $rpm, $settle) {
-        $s = $pdo->prepare('SELECT batch_id FROM batch WHERE batch_code = ? FOR UPDATE');
-        $s->execute([$batchCode]);
-        $id = $s->fetchColumn();
-        if ($id === false) {
-            throw new ApiError('Choose a batch.', 422);
-        }
-        $pdo->prepare(
-            'INSERT INTO batch_process_step (batch_id, step, catalyst, catalyst_g, alcohol, alcohol_l, ffa_after, molar_ratio, temperature_c, duration_min,
-                                             agitation_rpm, settling_h, recorded_by, recorded_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-             ON DUPLICATE KEY UPDATE catalyst = VALUES(catalyst), catalyst_g = VALUES(catalyst_g), alcohol = VALUES(alcohol), alcohol_l = VALUES(alcohol_l),
-               ffa_after = VALUES(ffa_after), molar_ratio = VALUES(molar_ratio), temperature_c = VALUES(temperature_c), duration_min = VALUES(duration_min),
-               agitation_rpm = VALUES(agitation_rpm), settling_h = VALUES(settling_h), recorded_by = VALUES(recorded_by), recorded_at = VALUES(recorded_at)'
-        )->execute([(int) $id, $step, $catalyst, $catG, $alcohol, $alcL, $ffa, $ratio, $temp, $mins, $rpm, $settle, $userId, date('Y-m-d H:i:s')]);
-        return ucfirst($step) . ' saved for ' . $batchCode . '.';
-    });
-}
-
-/** Records the batch's appearance and/or yields. Keys (all optional, '' clears): appearance, biodiesel_l, glycerol_l. */
-function save_batch_output(string $batchCode, array $in): string
-{
-    $appearance = trim((string) ($in['appearance'] ?? ''));
-    if (mb_strlen($appearance) > 40) {
-        throw new ApiError('Appearance can be up to 40 characters.', 422);
-    }
-    $bio = process_number($in, 'biodiesel_l', 'the biodiesel yield in litres', 0, 100000, false);
-    $gly = process_number($in, 'glycerol_l', 'the glycerol yield in litres', 0, 100000, false);
-    $s = db()->prepare('UPDATE batch SET feedstock_appearance = ?, biodiesel_liters = ?, glycerol_liters = ?, updated_at = ? WHERE batch_code = ?');
-    $s->execute([$appearance === '' ? null : $appearance, $bio, $gly, date('Y-m-d H:i:s'), $batchCode]);
-    $chk = db()->prepare('SELECT COUNT(*) FROM batch WHERE batch_code = ?');
-    $chk->execute([$batchCode]);
-    if (!(int) $chk->fetchColumn()) {
-        throw new ApiError('Choose a batch.', 422);
-    }
-    return 'Batch details saved for ' . $batchCode . '.';
 }

@@ -15,8 +15,22 @@ const TEST_RANGES     = [7, 30, 90, 365, 0];   // days back; 0 = all time
 const TEST_PER_PAGE   = 9;
 const REMARK_MAX      = 1000;   // characters, the size of test_remark.body
 
-/** Tests a batch needs before it can be cleared. A placeholder until the admin's Testing Records Configuration defines the list. */
-const BATCH_REQUIRED_TESTS = 11;
+/** How many tests are marked Required in Testing Records > Configuration (what a batch's "tests done" is counted against). */
+function batch_required_tests(): int
+{
+    return (int) db()->query('SELECT COUNT(*) FROM test_parameter WHERE is_required = 1')->fetchColumn();
+}
+
+/** The id of a named standard, parameter or tester, adding it the first time it is used. */
+function lookup_id(PDO $pdo, string $table, array $cols): int
+{
+    $ids = ['test_standard' => 'standard_id', 'test_parameter' => 'parameter_id', 'lab_tester' => 'tester_id'];
+    $id = $ids[$table];
+    // Column names come from the callers in this project, never from a request.
+    $pdo->prepare("INSERT INTO $table (" . implode(', ', array_keys($cols)) . ') VALUES (' . implode(', ', array_fill(0, count($cols), '?')) . ")
+                   ON DUPLICATE KEY UPDATE $id = LAST_INSERT_ID($id)")->execute(array_values($cols));
+    return (int) $pdo->lastInsertId();
+}
 
 /** batch.stage of a released batch (0 Intake, 1 Processing, 2 Release). */
 const BATCH_RELEASE_STAGE = 2;
@@ -83,7 +97,7 @@ function testing_records(string $q, int $days, string $category, string $status,
     $filter = $where ? 'WHERE ' . implode(' AND ', $where) : '';
 
     $pdo = db();
-    $s = $pdo->prepare("SELECT COUNT(*) FROM test_record t JOIN batch b ON b.batch_id = t.tested_batch_id {$filter}");
+    $s = $pdo->prepare("SELECT COUNT(*) FROM v_test_record t JOIN batch b ON b.batch_id = t.tested_batch_id {$filter}");
     $s->execute($params);
     $total = (int) $s->fetchColumn();
     $pages = max(1, (int) ceil($total / TEST_PER_PAGE));
@@ -92,18 +106,18 @@ function testing_records(string $q, int $days, string $category, string $status,
     $s = $pdo->prepare(
         'SELECT t.test_id, t.test_code, b.batch_code, t.test_category, t.biodiesel_blend, t.test_parameter,
                 t.test_result, t.test_unit, t.test_limit, t.limit_unit, t.limit_type, t.test_method, t.test_standard,
-                t.attached_file, t.created_at,
+                t.attached_file, t.created_at, t.updated_at,
                 ' . test_status_sql() . ' AS status,
                 (SELECT GROUP_CONCAT(DISTINCT bn.bin_code ORDER BY bn.bin_code SEPARATOR \',\')
                    FROM batch_source bs
                    JOIN pickup_request pr ON pr.pickup_id = bs.pickup_id
                    JOIN bin bn ON bn.bin_id = pr.pickup_bin_id
                   WHERE bs.batch_id = t.tested_batch_id) AS source_bins,
-                COALESCE(CONCAT(o.first_name, \' \', o.last_name), CONCAT(a.first_name, \' \', a.last_name)) AS tested_by
-           FROM test_record t
+                COALESCE(lt.tester_name, u.full_name) AS tested_by
+           FROM v_test_record t
            JOIN batch b ON b.batch_id = t.tested_batch_id
-           LEFT JOIN operator_accounts o ON o.credential_id = t.created_by
-           LEFT JOIN admin_accounts a    ON a.credential_id = t.created_by
+           LEFT JOIN lab_tester lt ON lt.tester_id = t.tester_id
+           LEFT JOIN v_user_name u ON u.credential_id = t.created_by
           ' . $filter . '
           ORDER BY t.created_at DESC, t.test_id DESC
           LIMIT ' . TEST_PER_PAGE . ' OFFSET ' . (($page - 1) * TEST_PER_PAGE)
@@ -130,6 +144,7 @@ function testing_records(string $q, int $days, string $category, string $status,
         'source_bins' => $r['source_bins'] === null ? [] : explode(',', $r['source_bins']),   // derived: the bins of the batch's pickups
         'tested_by'   => $r['tested_by'],
         'tested_at'   => $r['created_at'],
+        'version'     => $r['updated_at'],
     ], $s->fetchAll());
 
     // Remarks of the records on this page, oldest first (one query for all of them).
@@ -195,7 +210,7 @@ const TEST_BLENDS      = ['B5', 'B10', 'B20', 'B100'];
 
 /**
  * Records one lab result on a batch (an operator or an admin). $in keys: batch_code, category, blend, parameter, result,
- * unit, limit, limit_unit, limit_type, method, standard. Returns ['code' => 'TR-26-00015', 'batch' => 'UCO-26-0003',
+ * unit, limit, limit_unit, limit_type, method, standard; optional date, tested_by, remarks. Returns ['code' => 'TR-26-00015', 'batch' => 'UCO-26-0003',
  * 'status' => 'pass'|'fail', 'parameter' => ..., 'result' => '1.45 %'].
  */
 function create_test_record(int $userId, array $in): array
@@ -243,7 +258,12 @@ function create_test_record(int $userId, array $in): array
     $result    = $num('result', 'the result');
     $limit     = $num('limit', 'the limit');
 
-    return in_transaction(function (PDO $pdo) use ($userId, $in, $category, $blend, $limitType, $parameter, $unit, $limitUnit, $method, $standard, $result, $limit) {
+    $tester  = $text('tested_by', 'the tester', 80, false);
+    $remarks = $text('remarks', 'the remarks', REMARK_MAX, false);
+    $day     = trim((string) ($in['date'] ?? ''));
+    $at      = $day === '' ? date('Y-m-d H:i:s') : test_date($day) . date(' H:i:s');
+
+    return in_transaction(function (PDO $pdo) use ($userId, $in, $category, $blend, $limitType, $parameter, $unit, $limitUnit, $method, $standard, $result, $limit, $tester, $remarks, $at) {
         $s = $pdo->prepare('SELECT batch_id, batch_code FROM batch WHERE batch_code = ?');
         $s->execute([trim((string) ($in['batch_code'] ?? ''))]);
         $batch = $s->fetch();
@@ -253,16 +273,32 @@ function create_test_record(int $userId, array $in): array
         $code = sequence_code($pdo, 'TR', 5);
         $now  = date('Y-m-d H:i:s');
         $pdo->prepare(
-            'INSERT INTO test_record (test_code, tested_batch_id, test_category, biodiesel_blend, test_parameter, test_result, test_unit,
-                                      test_limit, limit_unit, limit_type, test_method, test_standard, created_by, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-        )->execute([$code, (int) $batch['batch_id'], $category, $blend, $parameter, $result, $unit, $limit, $limitUnit, $limitType, $method, $standard, $userId, $now, $now]);
+            'INSERT INTO test_record (test_code, tested_batch_id, parameter_id, standard_id, biodiesel_blend, test_result, test_unit,
+                                      test_limit, limit_unit, limit_type, test_method, tester_id, created_by, created_at, updated_at, recorded_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        )->execute([$code, (int) $batch['batch_id'], lookup_id($pdo, 'test_parameter', ['category' => $category, 'parameter_name' => $parameter]),
+                    lookup_id($pdo, 'test_standard', ['standard_name' => $standard]), $blend, $result, $unit, $limit, $limitUnit, $limitType, $method,
+                    $tester === null ? null : lookup_id($pdo, 'lab_tester', ['tester_name' => $tester]), $userId, $at, $now, $now]);
+        $testId = (int) $pdo->lastInsertId();
+        if ($remarks !== null) {
+            add_test_remark($testId, $userId, $remarks);
+        }
         $pass = $limitType === 'max' ? $result <= $limit : $result >= $limit;
         return [
-            'code' => $code, 'batch' => $batch['batch_code'], 'status' => $pass ? 'pass' : 'fail', 'parameter' => $parameter,
+            'id' => $testId, 'code' => $code, 'batch' => $batch['batch_code'], 'status' => $pass ? 'pass' : 'fail', 'parameter' => $parameter,
             'result' => trim_decimal(number_format($result, 4, '.', '')) . ($unit ? ' ' . $unit : ''),
         ];
     });
+}
+
+/** A test or conversion date 'YYYY-MM-DD' that is real and not in the future. */
+function test_date(string $v): string
+{
+    $d = DateTime::createFromFormat('!Y-m-d', $v);
+    if (!$d || $d->format('Y-m-d') !== $v || $v > date('Y-m-d')) {
+        throw new ApiError('Choose a date that is not in the future.', 422);
+    }
+    return $v;
 }
 
 /** The latest result of every test (same batch, category, blend and parameter) that currently fails, newest first. */
@@ -271,9 +307,9 @@ function failing_tests(int $limit = 50): array
     $status = test_status_sql('t');
     return db()->query(
         "SELECT t.test_code, t.test_parameter, t.created_at, b.batch_code
-           FROM test_record t JOIN batch b ON b.batch_id = t.tested_batch_id
+           FROM v_test_record t JOIN batch b ON b.batch_id = t.tested_batch_id
           WHERE $status = 'fail'
-            AND NOT EXISTS (SELECT 1 FROM test_record n WHERE n.tested_batch_id = t.tested_batch_id AND n.test_category = t.test_category
+            AND NOT EXISTS (SELECT 1 FROM v_test_record n WHERE n.tested_batch_id = t.tested_batch_id AND n.test_category = t.test_category
                               AND n.biodiesel_blend <=> t.biodiesel_blend AND n.test_parameter = t.test_parameter AND n.test_id > t.test_id)
           ORDER BY t.created_at DESC, t.test_id DESC LIMIT " . (int) $limit
     )->fetchAll();

@@ -34,7 +34,7 @@
       ])),
       section('Feedstock Profile', grid([
         cell('Source', f.sources.length ? esc(f.sources.join(', ')) : dash),
-        cell('Starting UCO', val(f.starting_l, 'L')),
+        cell('Starting UCO', val(f.starting_kg, 'kg')),
         cell('Initial FFA', val(f.initial_ffa, '%')),
         cell('Appearance', val(f.appearance)),
       ])),
@@ -53,8 +53,8 @@
         cell('Settling time', val(t.settling_h, 'h')),
       ]) : empty('Not recorded yet.')),
       section('Output', grid([
-        cell('Biodiesel yield', val(o.biodiesel_l, 'L')),
-        cell('Glycerol yield', val(o.glycerol_l, 'L')),
+        cell('Biodiesel yield', val(o.biodiesel_kg, 'kg')),
+        cell('Glycerol yield', val(o.glycerol_kg, 'kg')),
         cell('Post-lab FFA', val(o.post_ffa, '%')),
         cell('FAME conversion', val(o.conversion, '%')),
       ])),

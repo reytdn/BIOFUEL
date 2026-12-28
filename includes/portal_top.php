@@ -6,7 +6,7 @@
  *   $active  highlighted tab key
  */
 $isDonor = $user['level'] === 'donor';
-$name    = $isDonor ? $user['affiliation'] : $user['display_name'];
+$name    = $isDonor && $user['affiliation'] !== 'Individual' ? $user['affiliation'] : $user['display_name'];
 $tabs    = $isDonor
     ? ['dashboard' => ['Dashboard', 'dashboard.php'], 'donations' => ['My Donations', 'donations.php'],
        'rewards' => ['Rewards', 'rewards.php'], 'notifications' => ['Notifications', 'notifications.php']]

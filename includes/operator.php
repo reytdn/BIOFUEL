@@ -34,7 +34,7 @@ function operator_state(): array
         'liters'  => (float) $r['liters'],
         'stage'   => (int) $r['stage'],
         'updated_at' => $r['updated_at'],
-    ], $pdo->query('SELECT batch_id, batch_code, liters, stage, updated_at FROM batch ORDER BY batch_id DESC')->fetchAll());
+    ], $pdo->query('SELECT batch_id, batch_code, liters, stage, updated_at FROM v_batch ORDER BY batch_id DESC')->fetchAll());
 
     $s = $pdo->prepare(order_select_sql() . ' WHERE d.status <> \'delivered\' OR d.delivered_at >= ? ORDER BY d.scheduled_date, d.delivery_id');
     $s->execute([date('Y-m-d 00:00:00')]);
@@ -419,8 +419,8 @@ function create_batch(int $operatorId, string $date, array $sources): string
         $now    = now_sql();
         $at     = $date . ' ' . date('H:i:s');
         $code   = sequence_code($pdo, 'UCO', 4);
-        $pdo->prepare('INSERT INTO batch (batch_code, liters, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
-            ->execute([$code, $liters, $operatorId, $at, $now]);
+        $pdo->prepare('INSERT INTO batch (batch_code, created_by, created_at, updated_at) VALUES (?, ?, ?, ?)')
+            ->execute([$code, $operatorId, $at, $now]);
         $batchId = (int) $pdo->lastInsertId();
         $link = $pdo->prepare('INSERT INTO batch_source (batch_id, pickup_id, liters) VALUES (?, ?, ?)');
         foreach ($take as $pid => $lit) {
@@ -449,6 +449,11 @@ function advance_batch(int $batchId, int $expected, int $operatorId = 0): string
             throw new ApiError('This batch was just updated. Check its stage and try again.', 409);
         }
         $last = count(batch_stages()) - 1;
+        $held = $pdo->prepare('SELECT decision FROM batch_decision WHERE batch_id = ?');
+        $held->execute([$batchId]);
+        if ($why = $held->fetchColumn()) {
+            throw new ApiError($b['batch_code'] . ' is ' . str_replace('_', ' ', $why) . '. The Admin must clear it first.', 409);
+        }
         if ($stage >= $last) {
             throw new ApiError('This batch is already released.', 409);
         }
@@ -489,7 +494,7 @@ function create_delivery(int $operatorId, string|array $reference, string $desti
         }
         $lines = [];   // [batch id, litres]
         foreach ($codes as $c) {
-            $s = $pdo->prepare('SELECT batch_id, batch_code, liters, stage FROM batch WHERE batch_code = ?');
+            $s = $pdo->prepare('SELECT batch_id, batch_code, liters, stage FROM v_batch WHERE batch_code = ?');
             $s->execute([$c]);
             $batch = $s->fetch();
             if (!$batch) {
@@ -559,6 +564,11 @@ function release_batch(int $adminId, int $batchId): string
         $last = count(batch_stages()) - 1;
         if ((int) $b['stage'] !== $last - 1) {
             throw new ApiError($b['batch_code'] . ' is not waiting for release.', 409);
+        }
+        $held = $pdo->prepare('SELECT decision FROM batch_decision WHERE batch_id = ?');
+        $held->execute([$batchId]);
+        if ($why = $held->fetchColumn()) {
+            throw new ApiError($b['batch_code'] . ' is ' . str_replace('_', ' ', $why) . '. Change its clearance in Testing Records first.', 409);
         }
         $pdo->prepare('UPDATE batch SET stage = ?, updated_at = ? WHERE batch_id = ?')->execute([$last, now_sql(), $batchId]);
         log_batch_stage($batchId, $last, $adminId);

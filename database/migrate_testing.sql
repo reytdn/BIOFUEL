@@ -12,7 +12,6 @@
 --                                                 ->  dropped. They were a different testing model: their rows are NOT carried
 --                                                     over (record the results again as test_record rows)
 --   test_record.remarks (an earlier draft)        ->  moved into test_remark, then dropped
---   batch.feedstock_appearance / biodiesel_liters / glycerol_liters and the batch_process_step table  ->  added (batch profile)
 --
 -- HOW TESTING WORKS
 --   batch_source  which pickups a batch was made from. The bin(s) a batch came from are never stored: they are pickup_request.pickup_bin_id.
@@ -72,32 +71,6 @@ CREATE TABLE IF NOT EXISTS test_remark (
     KEY ix_remark_test (test_id, created_at),
     CONSTRAINT fk_remark_test   FOREIGN KEY (test_id)   REFERENCES test_record (test_id),
     CONSTRAINT fk_remark_author FOREIGN KEY (author_id) REFERENCES user_credentials (credential_id)
-) ENGINE=InnoDB;
-
--- Batch profile: what was done to a batch (see the batch profile note in portal.sql)
-CREATE TABLE IF NOT EXISTS batch_process_step (
-    step_id      INT UNSIGNED NOT NULL AUTO_INCREMENT,
-    batch_id     INT UNSIGNED NOT NULL,
-    step         ENUM('esterification','transesterification') NOT NULL,
-    catalyst     VARCHAR(40)  NOT NULL,                    -- e.g. 'H2SO4', 'KOH'
-    catalyst_g   DECIMAL(8,2) NOT NULL,                    -- grams
-    alcohol      VARCHAR(40)  NOT NULL,                    -- e.g. 'Methanol'
-    alcohol_l    DECIMAL(8,2) NOT NULL,                    -- litres
-    ffa_after    DECIMAL(6,3) NULL,                        -- esterification only: FFA % after pre-treatment
-    molar_ratio  DECIMAL(5,2) NULL,                        -- transesterification only: alcohol to oil, 6.00 = 6:1
-    temperature_c DECIMAL(5,1) NULL,                       -- transesterification only
-    duration_min SMALLINT UNSIGNED NULL,                   -- transesterification only: reaction time
-    agitation_rpm SMALLINT UNSIGNED NULL,                  -- transesterification only
-    settling_h   DECIMAL(4,1) NULL,                        -- transesterification only
-    recorded_by  INT UNSIGNED NOT NULL,                    -- the operator or admin (user_credentials)
-    recorded_at  DATETIME     NOT NULL,
-    PRIMARY KEY (step_id),
-    UNIQUE KEY uq_batch_step (batch_id, step),
-    CONSTRAINT ck_step_amounts CHECK (catalyst_g >= 0 AND alcohol_l >= 0),
-    CONSTRAINT ck_step_ester   CHECK (step = 'esterification' OR ffa_after IS NULL),
-    CONSTRAINT ck_step_trans   CHECK (step = 'transesterification' OR (molar_ratio IS NULL AND temperature_c IS NULL AND duration_min IS NULL AND agitation_rpm IS NULL AND settling_h IS NULL)),
-    CONSTRAINT fk_step_batch FOREIGN KEY (batch_id)    REFERENCES batch (batch_id) ON DELETE CASCADE,
-    CONSTRAINT fk_step_user  FOREIGN KEY (recorded_by) REFERENCES user_credentials (credential_id)
 ) ENGINE=InnoDB;
 
 DROP PROCEDURE IF EXISTS bl_migrate_testing;
@@ -188,13 +161,6 @@ BEGIN
     -- A pickup ends when it is collected; this column was never filled and read like a delivery timestamp.
     IF EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'pickup_request' AND COLUMN_NAME = 'pickup_delivered_time') THEN
         ALTER TABLE pickup_request DROP COLUMN pickup_delivered_time;
-    END IF;
-    -- Batch profile: appearance and yields on the batch (all NULL until an operator records them).
-    IF NOT EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'batch' AND COLUMN_NAME = 'feedstock_appearance') THEN
-        ALTER TABLE batch ADD COLUMN feedstock_appearance VARCHAR(40) NULL AFTER stage,
-                          ADD COLUMN biodiesel_liters DECIMAL(8,2) NULL AFTER feedstock_appearance,
-                          ADD COLUMN glycerol_liters DECIMAL(8,2) NULL AFTER biodiesel_liters;
-        ALTER TABLE batch ADD CONSTRAINT ck_batch_yield CHECK ((biodiesel_liters IS NULL OR biodiesel_liters >= 0) AND (glycerol_liters IS NULL OR glycerol_liters >= 0));
     END IF;
 END //
 DELIMITER ;

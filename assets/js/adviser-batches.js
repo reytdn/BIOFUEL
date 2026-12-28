@@ -31,9 +31,9 @@
         <td class="code">${esc(r.code)}</td>
         <td class="code">${r.source.length ? esc(r.source.join(', ')) : dash}</td>
         <td class="code">${esc(day(r.converted))}</td>
-        <td class="code">${num(r.starting_l, 'L')}</td>
+        <td class="code">${num(r.starting_kg, 'kg')}</td>
         <td class="code">${r.ffa === null ? dash : esc(r.ffa)}</td>
-        <td class="code">${num(r.biodiesel_l, 'L')}</td>
+        <td class="code">${num(r.biodiesel_kg, 'kg')}</td>
         <td class="code">${num(r.conversion, '%')}</td>
         <td>${tag(r.status)}</td>
       </tr>`).join('') : '<tr class="empty-row"><td colspan="8">No batches match these filters.</td></tr>');
@@ -58,7 +58,7 @@
     paint($('#detail'), `
       <div class="d-head">
         <span class="d-code">${esc(p.code)}</span>${tag(p.status)}
-        <a class="open-report" href="reports.php?batch=${encodeURIComponent(p.code)}" title="Open the full report" aria-label="Open the full report of ${esc(p.code)}"><svg class="ic"><use href="#i-external"/></svg></a>
+        <a class="open-report" href="reports.php?batch=${encodeURIComponent(p.code)}" title="Open the full report" aria-label="Open the full report of ${esc(p.code)}"><svg class="ic"><use href="#i-popout"/></svg></a>
       </div>
       <div class="profile">${profileHtml(p)}</div>`);
   }

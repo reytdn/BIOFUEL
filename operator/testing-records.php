@@ -37,4 +37,4 @@ require __DIR__ . '/../includes/portal_top.php';
     <p class="legend">Pass or fail is worked out from the result and its limit, so a corrected value updates the status by itself.</p>
   </section>
 <?= page_data(['page' => 'tests', 'batches' => array_map(fn ($b) => ['code' => $b['code']], batches_list())]) ?>
-<?php require __DIR__ . '/../includes/portal_bottom.php'; ?>
+<?php $scripts = array_merge($scripts ?? [], ['ops-map.js']); require __DIR__ . '/../includes/portal_bottom.php'; ?>

@@ -111,13 +111,13 @@ INSERT INTO notification (donor_id, kind, title, body, created_at) VALUES
 (@don1, 'points',   '+132 BioPoints credited', CONCAT('Your deposit DEP-', @yy, '-000007 (13.2 L) was verified.'), NOW() - INTERVAL 1 DAY),
 (@don1, 'deposits', 'Scan recorded',           CONCAT('DEP-', @yy, '-000008 at BIN-001 is waiting for verification.'), NOW() - INTERVAL 20 MINUTE);
 
--- Three sample batches, all created at Intake (stage 0). Their pickups come from seed_operator.sql and their lab results from seed_testing.sql.
-INSERT INTO batch (batch_code, liters, stage, created_by, created_at, updated_at) VALUES
-(CONCAT('UCO-', @yy, '-0001'), 60.00, 0, @op, NOW() - INTERVAL 4 DAY, NOW() - INTERVAL 4 DAY),
-(CONCAT('UCO-', @yy, '-0002'), 55.00, 0, @op, NOW() - INTERVAL 2 DAY, NOW() - INTERVAL 2 DAY),
-(CONCAT('UCO-', @yy, '-0003'), 40.00, 0, @op, NOW() - INTERVAL 2 HOUR, NOW() - INTERVAL 2 HOUR);
+-- Three sample batches, all still at Intake (stage 0). Their pickups come from seed_operator.sql and their lab results from seed_testing.sql.
+INSERT INTO batch (batch_code, stage, created_by, created_at, updated_at) VALUES
+(CONCAT('UCO-', @yy, '-0001'), 0, @op, NOW() - INTERVAL 4 DAY, NOW() - INTERVAL 4 DAY),
+(CONCAT('UCO-', @yy, '-0002'), 0, @op, NOW() - INTERVAL 2 DAY, NOW() - INTERVAL 2 DAY),
+(CONCAT('UCO-', @yy, '-0003'), 0, @op, NOW() - INTERVAL 2 HOUR, NOW() - INTERVAL 2 HOUR);
 
--- No sample delivery order (seed_batch_profile.sql releases UCO-0001 later, so one can be created by hand).
+-- No sample delivery order: a delivery needs a Released batch, and all three sample batches are at Intake.
 
 -- A collection an operator logged: the bin was emptied five days ago.
 INSERT INTO pickup_request (pickup_code, pickup_bin_id, pickup_requester_id, pickup_status, pickup_load_volume,

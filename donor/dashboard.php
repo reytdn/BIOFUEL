@@ -7,7 +7,7 @@ $scripts = ['donor-common.js', 'donor-dashboard.js'];
 require __DIR__ . '/../includes/portal_top.php';
 ?>
   <div class="heading">
-    <div><h1>Hello, <?= h($user['affiliation']) ?></h1><p class="muted">A summary of your donations and BioPoints. <span class="live" id="live">Connecting…</span></p></div>
+    <div><h1>Hello, <?= h($name) ?></h1><p class="muted">A summary of your donations and BioPoints. <span class="live" id="live">Connecting…</span></p></div>
     <div class="heading-actions"><a class="btn soft" href="scan.php">Scan bin QR</a><a class="btn" href="rewards.php">Redeem rewards</a></div>
   </div>
 

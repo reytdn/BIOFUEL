@@ -11,6 +11,11 @@ if (!isset($roles[$key])) {
     exit;
 }
 $role = $roles[$key];
+$isRegister = $isRegister ?? false;   // register.php sets this
+if ($isRegister && !$role['allowRequestAccess']) {
+    header('Location: login.php?role=' . $key);
+    exit;
+}
 
 $error        = null;
 $email        = '';
@@ -41,7 +46,7 @@ try {
         } else {
             $error = attempt_login($email, (string) ($_POST['password'] ?? ''), $key, $selectedAff);
             if ($error === null) {
-                header('Location: ' . ROLE_HOME[$key]);
+                header('Location: ' . (isset($_SESSION['pending_uid']) ? 'verify-code.php' : ROLE_HOME[$key]));
                 exit;
             }
         }
@@ -68,7 +73,7 @@ $csrf  = csrf_token();
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="assets/css/auth.css">
 </head>
-<body>
+<body<?= $isRegister ? ' class="register"' : '' ?>>
 
 <svg class="sprite" width="0" height="0" aria-hidden="true">
   <symbol id="i-mark" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-4-6.9"/><path d="M12 8c2 1 3 3 2 5s-3 2-4 1"/></symbol>
@@ -134,6 +139,60 @@ $csrf  = csrf_token();
 
     <div class="panel-main">
       <div class="form-wrap">
+<?php if ($isRegister): ?>
+        <div class="eyebrow">
+          <span class="eyebrow-icon"><svg class="ic"><use href="#i-user-plus"/></svg></span>
+          <span><?= h($role['eyebrow']) ?></span>
+        </div>
+        <h1>Create account</h1>
+        <p class="subtitle">The admin reviews every request before creating your <?= h($role['roleName']) ?> account.</p>
+        <form class="login-form" id="accessForm" data-role="<?= h($key) ?>" novalidate>
+      <div class="grid-2">
+        <div class="field"><label for="req-first">FIRST NAME</label><input id="req-first" name="first_name" maxlength="60" autocomplete="given-name"></div>
+        <div class="field"><label for="req-middle">MIDDLE NAME (OPTIONAL)</label><input id="req-middle" name="middle_name" maxlength="60" autocomplete="additional-name"></div>
+        <div class="field"><label for="req-last">LAST NAME</label><input id="req-last" name="last_name" maxlength="60" autocomplete="family-name"></div>
+        <div class="field">
+          <label for="req-suffix">SUFFIX (OPTIONAL)</label>
+          <div class="select">
+            <select id="req-suffix" name="suffix">
+              <option value="">None</option>
+              <?php foreach (SUFFIX_OPTIONS as $s): ?><option value="<?= h($s) ?>"><?= h($s) ?></option><?php endforeach; ?>
+            </select>
+            <svg class="ic"><use href="#i-chevron"/></svg>
+          </div>
+        </div>
+      </div>
+      <?php if ($key === 'donor'): ?>
+      <div class="field">
+        <label for="req-contact">CONTACT NUMBER</label>
+        <input id="req-contact" name="contact_number" type="tel" maxlength="20" autocomplete="tel" placeholder="0917 123 4567">
+      </div>
+      <p class="hint">This sign-up is for individuals. Schools, restaurants and stalls: ask the admin to add your account.</p>
+      <?php elseif ($key !== 'operator'): ?>
+      <div class="field">
+        <label for="req-aff">AFFILIATION</label>
+        <div class="select">
+          <select id="req-aff" name="affiliation_id">
+            <option value="">Select your affiliation</option>
+            <?php foreach ($requestAffs as $a): ?><option value="<?= (int) $a['id'] ?>"><?= h($a['name']) ?></option><?php endforeach; ?>
+          </select>
+          <svg class="ic"><use href="#i-chevron"/></svg>
+        </div>
+      </div>
+      <?php endif; ?>
+      <div class="field"><label for="req-email">EMAIL</label><input id="req-email" name="email" type="email" maxlength="190" autocomplete="email" placeholder="<?= h($role['emailPlaceholder']) ?>"></div>
+      <div class="grid-2">
+        <div class="field"><label for="req-pw">PASSWORD</label><input id="req-pw" name="password" type="password" autocomplete="new-password"></div>
+        <div class="field"><label for="req-pw2">CONFIRM PASSWORD</label><input id="req-pw2" name="confirm_password" type="password" autocomplete="new-password"></div>
+      </div>
+      <p class="hint">At least <?= PASSWORD_MIN_LENGTH ?> characters.</p>
+      <p class="form-error" data-error hidden role="alert"></p>
+      <button type="submit" class="btn-primary btn-lg">Send request</button>
+    </form>
+        <div class="form-foot">
+          <a class="link-btn link-btn-sm" style="text-decoration:none" href="login.php?role=<?= h($key) ?>">Back to login</a>
+        </div>
+<?php else: ?>
         <div class="eyebrow">
           <span class="eyebrow-icon"><svg class="ic"><use href="#<?= h($icon) ?>"/></svg></span>
           <span><?= h($role['eyebrow']) ?></span>
@@ -186,9 +245,7 @@ $csrf  = csrf_token();
 
         <div class="form-foot">
           <?php if ($role['allowRequestAccess']): ?>
-            <button type="button" class="link-btn link-btn-sm" data-open="access">Request access</button>
-          <?php else: ?>
-            <button type="button" class="muted-btn" data-open="help">Contact the system owner</button>
+            <a class="link-btn link-btn-sm" style="text-decoration:none" href="register.php?role=<?= h($key) ?>">No Account Yet? Click Here <span aria-hidden="true" style="font-size:2em;line-height:1;vertical-align:-0.1em;margin-left:6px">&larr;</span></a>
           <?php endif; ?>
 
           <div class="switch">
@@ -202,6 +259,7 @@ $csrf  = csrf_token();
             </ul>
           </div>
         </div>
+<?php endif; ?>
       </div>
     </div>
   </section>
@@ -225,7 +283,7 @@ $csrf  = csrf_token();
         <div class="tips-links">
           <button type="button" class="link-btn link-btn-sm" data-open="forgot">Reset my password</button>
           <?php if ($role['allowRequestAccess']): ?>
-            <button type="button" class="link-btn link-btn-sm" data-open="access">Request access</button>
+            <a class="link-btn link-btn-sm" style="text-decoration:none" href="register.php?role=<?= h($key) ?>">No Account Yet? Click Here <span aria-hidden="true" style="font-size:2em;line-height:1;vertical-align:-0.1em;margin-left:6px">&larr;</span></a>
           <?php endif; ?>
         </div>
       </div>
@@ -291,62 +349,13 @@ $csrf  = csrf_token();
 </div>
 
 <?php if ($role['allowRequestAccess']): ?>
-<div class="modal" id="modal-access" hidden>
-  <div class="dialog dialog-wide" role="dialog" aria-modal="true" aria-label="Request <?= h($role['roleName']) ?> access">
-    <button type="button" class="dialog-close" data-close aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
-    <span class="dialog-icon"><svg class="ic"><use href="#i-user-plus"/></svg></span>
-    <h2>Request <?= h($role['roleName']) ?> access</h2>
-    <p class="dialog-text">The admin reviews every request before creating your account. The password you set here becomes your password once approved.</p>
-    <form id="accessForm" data-role="<?= h($key) ?>" novalidate>
-      <div class="grid-2">
-        <div class="field"><label for="req-first">FIRST NAME</label><input id="req-first" name="first_name" maxlength="60" autocomplete="given-name"></div>
-        <div class="field"><label for="req-middle">MIDDLE NAME (OPTIONAL)</label><input id="req-middle" name="middle_name" maxlength="60" autocomplete="additional-name"></div>
-        <div class="field"><label for="req-last">LAST NAME</label><input id="req-last" name="last_name" maxlength="60" autocomplete="family-name"></div>
-        <div class="field">
-          <label for="req-suffix">SUFFIX (OPTIONAL)</label>
-          <div class="select">
-            <select id="req-suffix" name="suffix">
-              <option value="">None</option>
-              <?php foreach (SUFFIX_OPTIONS as $s): ?><option value="<?= h($s) ?>"><?= h($s) ?></option><?php endforeach; ?>
-            </select>
-            <svg class="ic"><use href="#i-chevron"/></svg>
-          </div>
-        </div>
-      </div>
-      <?php if ($key !== 'operator'): ?>
-      <div class="field">
-        <label for="req-aff">AFFILIATION</label>
-        <div class="select">
-          <select id="req-aff" name="affiliation_id">
-            <option value="">Select your affiliation</option>
-            <?php foreach ($requestAffs as $a): ?><option value="<?= (int) $a['id'] ?>"><?= h($a['name']) ?></option><?php endforeach; ?>
-          </select>
-          <svg class="ic"><use href="#i-chevron"/></svg>
-        </div>
-      </div>
-      <?php endif; ?>
-      <div class="field"><label for="req-email">EMAIL</label><input id="req-email" name="email" type="email" maxlength="190" autocomplete="email" placeholder="<?= h($role['emailPlaceholder']) ?>"></div>
-      <div class="grid-2">
-        <div class="field"><label for="req-pw">PASSWORD</label><input id="req-pw" name="password" type="password" autocomplete="new-password"></div>
-        <div class="field"><label for="req-pw2">CONFIRM PASSWORD</label><input id="req-pw2" name="confirm_password" type="password" autocomplete="new-password"></div>
-      </div>
-      <p class="hint">At least <?= PASSWORD_MIN_LENGTH ?> characters.</p>
-      <p class="form-error" data-error hidden role="alert"></p>
-      <div class="dialog-actions">
-        <button type="button" class="btn-secondary" data-close>Back to login</button>
-        <button type="submit" class="btn-primary">Send request</button>
-      </div>
-    </form>
-  </div>
-</div>
-
 <div class="modal" id="modal-access-sent" hidden>
   <div class="dialog" role="dialog" aria-modal="true" aria-label="Request sent">
     <button type="button" class="dialog-close" data-close aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
     <span class="dialog-icon"><svg class="ic"><use href="#i-circle-check"/></svg></span>
     <h2>Request sent</h2>
-    <p class="dialog-text">The admin will review your request. Once it is approved, log in with <b data-sent-email></b> and the password you chose.</p>
-    <div class="dialog-actions"><button type="button" class="btn-primary" data-close>Back to login</button></div>
+    <p class="dialog-text">The admin will review your request. Once it is approved, log in with <b data-sent-email></b> and the password you chose<?= $key === 'donor' ? ', choosing <b>Individual</b> as your affiliation' : '' ?>. At your first login we email you a 6-digit code.</p>
+    <div class="dialog-actions"><a class="btn-primary" style="display:grid;place-items:center;text-decoration:none" href="login.php?role=<?= h($key) ?>">Back to login</a></div>
   </div>
 </div>
 <?php endif; ?>

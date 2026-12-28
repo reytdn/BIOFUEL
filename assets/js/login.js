@@ -21,10 +21,9 @@
     closeAll();
 
     // Reuse what was typed on the login form
-    const typed = $('#email').value.trim();
+    const typed = ($('#email') || $('#req-email'))?.value.trim() || '';
     if (name === 'forgot' && typed) $('#forgot-email').value = typed;
-    if (name === 'access' && typed && !$('#req-email').value) $('#req-email').value = typed;
-
+    
     $$('[data-error]', modal).forEach((e) => { e.hidden = true; });
     modal.hidden = false;
     const first = $('input, select, button.btn-primary', modal);
@@ -53,10 +52,11 @@
 
   /* ---------- Switch role menu ---------- */
   function setSwitchOpen(open) {
+    if (!$('#switchBtn')) return;
     $('#switchMenu').hidden = !open;
     $('#switchBtn').setAttribute('aria-expanded', String(open));
   }
-  $('#switchBtn').addEventListener('click', () => setSwitchOpen($('#switchMenu').hidden));
+  $('#switchBtn')?.addEventListener('click', () => setSwitchOpen($('#switchMenu').hidden));
 
   /* ---------- Help window: login tips ---------- */
   $('#tipsBtn').addEventListener('click', () => {
@@ -122,6 +122,7 @@
       if (!val('first_name')) return showError(f, 'Enter your first name.');
       if (!val('last_name')) return showError(f, 'Enter your last name.');
       if (f.affiliation_id && !f.affiliation_id.value) return showError(f, 'Choose your affiliation.');
+      if (f.contact_number && !/^\+?[0-9 ()-]{7,20}$/.test(val('contact_number'))) return showError(f, 'Enter a valid contact number.');
       if (!validEmail(val('email'))) return showError(f, 'Enter a valid email address.');
       if (f.password.value.length < 10) return showError(f, 'Password must be at least 10 characters.');
       if (f.password.value !== f.confirm_password.value) return showError(f, 'The passwords do not match.');
@@ -133,6 +134,7 @@
         last_name: val('last_name'),
         suffix: f.suffix.value,
         affiliation_id: f.affiliation_id ? Number(f.affiliation_id.value) : 0,
+        contact_number: f.contact_number ? val('contact_number') : '',
         email: val('email'),
         password: f.password.value,
         confirm_password: f.confirm_password.value,

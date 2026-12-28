@@ -1,3 +1,4 @@
+@import url("icons.css");
 /* BioLoop - donor and operator portals */
 :root { --ink:#0f1f17; --muted:#5c6b63; --green:#194a32; --green-dark:#123724; --mint:#8fd4a8; --mint-bg:#e3efe7; --bg:#f4f6f5; --line:#e6ebe7; --soft:#eef2ef; --red:#b3261e; --amber:#d9822b; }
 *, *::before, *::after { box-sizing: border-box; }
