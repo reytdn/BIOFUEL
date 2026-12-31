@@ -78,7 +78,7 @@ try {
           <label for="fStage">Status</label>
           <select class="select" id="fStage">
             <option value="">All</option>
-            <?php foreach (BATCH_STAGE_UI as $n => [$label]): ?><option value="<?= $n ?>"><?= h($label) ?></option><?php endforeach; ?>
+            <?php foreach (BATCH_STATUS_UI as $n => [$label]): ?><option value="<?= h($n) ?>"><?= h($label) ?></option><?php endforeach; ?>
           </select>
         </div>
       </form>

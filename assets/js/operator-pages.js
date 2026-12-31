@@ -113,6 +113,24 @@
         if (n >= 10) $('#addPickup').hidden = true;
       });
     },
+    'batch-process'() {
+      const v = data.process || {}, rg = data.reagents || {};
+      const f = (n, label, extra = '') => `<label>${label}<input name="${n}" type="number" step="any" min="0" inputmode="decimal" value="${esc(v[n] ?? '')}" ${extra}></label>`;
+      const pick = (n, kind) => `<select name="${n}">${(rg[kind] || []).map((r) => opt(r, r, r === v[n])).join('')}</select>`;
+      const step = (x, title, trans) => `<p class="label full">${title}</p>
+        <label>CATALYST${pick(`${x}_catalyst`, 'catalyst')}</label>${f(`${x}_catalyst_amt`, 'CATALYST (G)')}
+        <label>ALCOHOL${pick(`${x}_alcohol`, 'alcohol')}</label>${f(`${x}_alcohol_amt`, 'ALCOHOL (L)')}
+        ${f(`${x}_temp`, 'TEMPERATURE (°C)')}${f(`${x}_time`, 'TIME (MIN)')}${f(`${x}_ratio`, 'MOLAR RATIO')}${f(`${x}_agit`, 'AGITATION (RPM)')}
+        ${trans ? f(`${x}_settle`, 'SETTLING (H)') : f(`${x}_ffa`, 'FFA AFTER THIS STEP (%)')}`;
+      form(`Record process • ${data.code}`, `<div class="form-grid">
+        <label class="full">APPEARANCE OF THE OIL<input name="appearance" maxlength="80" value="${esc(v.appearance || '')}" placeholder="e.g. Dark brown, clear"></label>
+        ${step('e', 'ESTERIFICATION (skip it if the oil\'s FFA is under the limit)', false)}${step('t', 'TRANSESTERIFICATION', true)}
+        <p class="label full">OUTPUT</p>${f('biodiesel', 'BIODIESEL YIELD (KG)')}${f('glycerol', 'GLYCEROL YIELD (KG)')}</div>
+        <p class="muted">Leave a step empty if it was not done. Post-lab FFA is a test result: add it with Add test result.</p>`, 'Save process', async (vals) => {
+        const r = await api('operator/action.php', { action: 'batch_process', code: data.code, ...vals });
+        sessionStorage.setItem('blToast', r.message); location.reload();
+      }, true);
+    },
     'batch-advance'(el) { busy(el, () => act({ action: 'batch_advance', id: Number(el.dataset.id), stage: Number(el.dataset.stage) })); },
     'test-new'(el) {
       const batches = data.batches || [];

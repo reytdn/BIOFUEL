@@ -395,10 +395,10 @@ CREATE TABLE `bin` (
 
 LOCK TABLES `bin` WRITE;
 /*!40000 ALTER TABLE `bin` DISABLE KEYS */;
-INSERT INTO `bin` VALUES
-(1,'BIN-001',1,'ESP32','online',0,200.00,134.00,122.61,1.38,28.4),
-(2,'BIN-002',2,'ESP32','offline',0,200.00,80.00,73.20,3.00,29.3),
-(3,'BIN-003',3,'ESP32','online',0,200.00,178.00,162.87,1.40,27.9);
+INSERT INTO `bin` (`bin_id`, `bin_code`, `location_id`, `bin_sensor`, `bin_status`, `bin_marked_full`, `bin_capacity`, `bin_current_volume`, `bin_current_moisture`, `bin_temperature`) VALUES
+(1,'BIN-001',1,'ESP32','online',0,200.00,134.00,1.38,28.4),
+(2,'BIN-002',2,'ESP32','offline',0,200.00,80.00,3.00,29.3),
+(3,'BIN-003',3,'ESP32','online',0,200.00,178.00,1.40,27.9);
 /*!40000 ALTER TABLE `bin` ENABLE KEYS */;
 UNLOCK TABLES;
 DROP TABLE IF EXISTS `code_counters`;
@@ -488,17 +488,17 @@ CREATE TABLE `deposit` (
 
 LOCK TABLES `deposit` WRITE;
 /*!40000 ALTER TABLE `deposit` DISABLE KEYS */;
-INSERT INTO `deposit` VALUES
-(1,1,2.62,2.40,'2026-12-27 21:45:57'),
-(2,1,5.70,5.22,'2026-12-03 21:46:57'),
-(3,1,8.40,7.69,'2026-12-07 21:46:57'),
-(4,1,4.10,3.75,'2026-12-13 21:46:57'),
-(5,3,6.20,5.67,'2026-12-18 21:46:57'),
-(6,1,4.90,4.48,'2026-12-21 21:46:57'),
-(7,3,7.50,6.86,'2026-12-24 21:46:57'),
-(8,1,13.20,12.08,'2026-12-26 21:46:57'),
-(9,1,4.80,4.39,'2026-12-27 21:01:57'),
-(10,1,3.40,3.11,'2026-12-27 21:28:57');
+INSERT INTO `deposit` (`deposit_id`, `bin_id`, `deposit_volume`, `deposited_at`) VALUES
+(1,1,2.62,'2026-12-27 21:45:57'),
+(2,1,5.70,'2026-12-03 21:46:57'),
+(3,1,8.40,'2026-12-07 21:46:57'),
+(4,1,4.10,'2026-12-13 21:46:57'),
+(5,3,6.20,'2026-12-18 21:46:57'),
+(6,1,4.90,'2026-12-21 21:46:57'),
+(7,3,7.50,'2026-12-24 21:46:57'),
+(8,1,13.20,'2026-12-26 21:46:57'),
+(9,1,4.80,'2026-12-27 21:01:57'),
+(10,1,3.40,'2026-12-27 21:28:57');
 /*!40000 ALTER TABLE `deposit` ENABLE KEYS */;
 UNLOCK TABLES;
 DROP TABLE IF EXISTS `donor_accounts`;
@@ -797,13 +797,13 @@ CREATE TABLE `pickup_request` (
 
 LOCK TABLES `pickup_request` WRITE;
 /*!40000 ALTER TABLE `pickup_request` DISABLE KEYS */;
-INSERT INTO `pickup_request` VALUES
-(1,'PU-26-0001',1,5,'collected','standard',NULL,120.00,109.80,'2026-12-22 21:46:57','2026-12-22 21:46:57',NULL,'2026-12-22 21:46:57',5,120.00,109.80,NULL),
-(2,'PU-26-0002',1,5,'collected','standard',NULL,30.00,27.45,'2026-12-23 21:46:57','2026-12-24 22:16:57','2026-12-24 21:16:57','2026-12-24 21:46:57',5,30.00,27.45,NULL),
-(3,'PU-26-0003',2,5,'collected','standard',NULL,25.00,22.88,'2026-12-24 21:46:57','2026-12-25 21:16:57','2026-12-25 20:16:57','2026-12-25 20:46:57',5,25.00,22.88,NULL),
-(4,'PU-26-0004',3,5,'collected','standard',NULL,40.00,36.60,'2026-12-25 21:46:57','2026-12-26 20:46:57','2026-12-26 21:16:57','2026-12-26 21:46:57',5,40.00,36.60,NULL),
-(5,'PU-26-0005',2,5,'scheduled','standard',NULL,18.00,16.47,'2026-12-26 21:46:57','2026-12-27 19:46:57',NULL,NULL,NULL,NULL,NULL,NULL),
-(6,'PU-26-0006',3,5,'en_route','standard',NULL,12.00,10.98,'2026-12-27 16:46:57','2026-12-27 22:46:57','2026-12-27 21:26:57',NULL,NULL,NULL,NULL,NULL);
+INSERT INTO `pickup_request` (`pickup_id`, `pickup_code`, `pickup_bin_id`, `pickup_requester_id`, `pickup_status`, `pickup_priority`, `pickup_instructions`, `pickup_load_volume`, `pickup_requested_at`, `pickup_scheduled_time`, `pickup_enroute_time`, `pickup_collected_time`, `pickup_collected_by`, `pickup_collected_volume`, `pickup_note`) VALUES
+(1,'PU-26-0001',1,5,'collected','standard',NULL,120.00,'2026-12-22 21:46:57','2026-12-22 21:46:57',NULL,'2026-12-22 21:46:57',5,120.00,NULL),
+(2,'PU-26-0002',1,5,'collected','standard',NULL,30.00,'2026-12-23 21:46:57','2026-12-24 22:16:57','2026-12-24 21:16:57','2026-12-24 21:46:57',5,30.00,NULL),
+(3,'PU-26-0003',2,5,'collected','standard',NULL,25.00,'2026-12-24 21:46:57','2026-12-25 21:16:57','2026-12-25 20:16:57','2026-12-25 20:46:57',5,25.00,NULL),
+(4,'PU-26-0004',3,5,'collected','standard',NULL,40.00,'2026-12-25 21:46:57','2026-12-26 20:46:57','2026-12-26 21:16:57','2026-12-26 21:46:57',5,40.00,NULL),
+(5,'PU-26-0005',2,5,'scheduled','standard',NULL,18.00,'2026-12-26 21:46:57','2026-12-27 19:46:57',NULL,NULL,NULL,NULL,NULL),
+(6,'PU-26-0006',3,5,'en_route','standard',NULL,12.00,'2026-12-27 16:46:57','2026-12-27 22:46:57','2026-12-27 21:26:57',NULL,NULL,NULL,NULL);
 /*!40000 ALTER TABLE `pickup_request` ENABLE KEYS */;
 UNLOCK TABLES;
 DROP TABLE IF EXISTS `point_ledger`;
@@ -1044,7 +1044,7 @@ CREATE TABLE `test_parameter` (
   `category` enum('Feedstock','Biodiesel','Engine','Emissions') NOT NULL,
   `parameter_name` varchar(80) NOT NULL,
   `is_required` tinyint(1) NOT NULL DEFAULT 0,
-  `batch_field` enum('ffa','moisture') DEFAULT NULL,
+  `batch_field` enum('ffa','moisture','post_ffa') DEFAULT NULL,
   PRIMARY KEY (`parameter_id`),
   UNIQUE KEY `uq_parameter` (`category`,`parameter_name`),
   UNIQUE KEY `uq_parameter_field` (`batch_field`)
@@ -1406,3 +1406,86 @@ USE `bioloop`;
 /*!40101 SET COLLATION_CONNECTION=@OLD_COLLATION_CONNECTION */;
 /*!40111 SET SQL_NOTES=@OLD_SQL_NOTES */;
 
+-- Reports Generation. Import once after bioloop_full.sql (safe to re-run).
+CREATE TABLE IF NOT EXISTS report_type (
+  type_id TINYINT UNSIGNED PRIMARY KEY, type_key VARCHAR(20) UNIQUE, type_name VARCHAR(40), summary VARCHAR(100), module_name VARCHAR(30),
+  scope_kind ENUM('none','batch','bin') DEFAULT 'none', is_available TINYINT(1) DEFAULT 1);
+CREATE TABLE IF NOT EXISTS report_section (section_id TINYINT UNSIGNED PRIMARY KEY, section_key VARCHAR(20) UNIQUE, section_name VARCHAR(40));
+CREATE TABLE IF NOT EXISTS content_item (content_id TINYINT UNSIGNED PRIMARY KEY, content_key VARCHAR(20) UNIQUE, content_name VARCHAR(50));
+-- associative: report type <-> content
+CREATE TABLE IF NOT EXISTS report_type_content (type_id TINYINT UNSIGNED, content_id TINYINT UNSIGNED, PRIMARY KEY (type_id, content_id),
+  FOREIGN KEY (type_id) REFERENCES report_type(type_id), FOREIGN KEY (content_id) REFERENCES content_item(content_id));
+CREATE TABLE IF NOT EXISTS export_request (
+  request_id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, request_code VARCHAR(12) UNIQUE, requester_id INT UNSIGNED NOT NULL, type_id TINYINT UNSIGNED NOT NULL,
+  file_format ENUM('pdf','xlsx','csv'), date_from DATE NULL, date_to DATE NULL, scope_id INT UNSIGNED NULL, scope_label VARCHAR(40), reason VARCHAR(255),
+  status ENUM('pending','approved','rejected') DEFAULT 'pending', requested_at DATETIME, decided_by INT UNSIGNED NULL, decided_at DATETIME NULL, remarks VARCHAR(255) NULL,
+  FOREIGN KEY (requester_id) REFERENCES user_credentials(credential_id), FOREIGN KEY (type_id) REFERENCES report_type(type_id));
+-- associative: request <-> content (what was asked for)
+CREATE TABLE IF NOT EXISTS export_request_content (request_id INT UNSIGNED, content_id TINYINT UNSIGNED, is_included TINYINT(1), PRIMARY KEY (request_id, content_id),
+  FOREIGN KEY (request_id) REFERENCES export_request(request_id) ON DELETE CASCADE, FOREIGN KEY (content_id) REFERENCES content_item(content_id));
+CREATE TABLE IF NOT EXISTS report_run (
+  run_id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, type_id TINYINT UNSIGNED NOT NULL, request_id INT UNSIGNED NULL UNIQUE,
+  purpose ENUM('internal','adviser','evaluator'), file_format ENUM('pdf','xlsx','csv'), scope_label VARCHAR(40), file_name VARCHAR(60),
+  created_by INT UNSIGNED NOT NULL, created_at DATETIME, expires_at DATETIME,
+  FOREIGN KEY (type_id) REFERENCES report_type(type_id), FOREIGN KEY (request_id) REFERENCES export_request(request_id), FOREIGN KEY (created_by) REFERENCES user_credentials(credential_id));
+-- associative: generated report <-> section
+CREATE TABLE IF NOT EXISTS report_run_section (run_id INT UNSIGNED, section_id TINYINT UNSIGNED, PRIMARY KEY (run_id, section_id),
+  FOREIGN KEY (run_id) REFERENCES report_run(run_id) ON DELETE CASCADE, FOREIGN KEY (section_id) REFERENCES report_section(section_id));
+-- associative: generated report <-> user who downloaded it
+CREATE TABLE IF NOT EXISTS report_download (download_id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, run_id INT UNSIGNED, downloaded_by INT UNSIGNED, downloaded_at DATETIME,
+  FOREIGN KEY (run_id) REFERENCES report_run(run_id) ON DELETE CASCADE, FOREIGN KEY (downloaded_by) REFERENCES user_credentials(credential_id));
+
+INSERT IGNORE INTO report_type VALUES
+ (1,'smartbins','Smart Bins','Bin status, deposits, and production estimations','Bin Monitoring','bin',1),
+ (2,'batches','Batch history','Feedstock sources and end-to-end records','Traceability','batch',1),
+ (3,'tests','Test records','Batch processing results, remarks, and clearance','Testing','batch',1),
+ (4,'donations','Donation data','Donor contributions and reward balances','Donor Rewards','none',1),
+ (5,'accounting','Accounting','Sales, billing, payments, and expenses','Accounting','none',0),
+ (6,'logistics','Logistics','Pickups, deliveries, and recipient confirmations','Logistics','none',1),
+ (7,'analytics','Analytics','Overall system indicators and module summaries','Analytics','none',1);
+INSERT IGNORE INTO report_section VALUES (1,'summary','Summary'),(2,'tables','Detailed tables'),(3,'charts','Charts'),(4,'remarks','Adviser remarks & sign-offs');
+INSERT IGNORE INTO content_item VALUES (1,'bins','Bin status'),(2,'deposits','Bin deposits'),(3,'batches','Batch records'),(4,'sources','Feedstock sources'),(5,'results','Test results'),
+ (6,'donations','Donations'),(7,'balances','Reward balances'),(8,'billing','Billing statements'),(9,'payments','Payment records'),(10,'pickups','Pickups'),(11,'deliveries','Deliveries'),
+ (12,'indicators','System indicators'),(13,'personal','Personal data (names)');
+INSERT IGNORE INTO report_type_content VALUES (1,1),(1,2),(2,3),(2,4),(3,5),(4,6),(4,7),(4,13),(5,8),(5,9),(5,13),(6,10),(6,11),(6,13),(7,12);
+
+-- post-lab FFA test (migrate_post_ffa.sql)
+
+INSERT INTO test_parameter (category, parameter_name, is_required, batch_field)
+SELECT 'Biodiesel', 'Free fatty acid (FFA)', 0, 'post_ffa'
+ WHERE NOT EXISTS (SELECT 1 FROM test_parameter WHERE batch_field = 'post_ffa');
+
+INSERT INTO standard_parameter (standard_id, parameter_id, limit_type, limit_value, unit, method, updated_at)
+SELECT s.standard_id, p.parameter_id, 'max', 0.5, '%', 'AOCS Ca 5a-40', NOW()
+  FROM test_standard s JOIN test_parameter p ON p.batch_field = 'post_ffa'
+ WHERE s.standard_name = 'Custom'
+   AND NOT EXISTS (SELECT 1 FROM standard_parameter x WHERE x.standard_id = s.standard_id AND x.parameter_id = p.parameter_id);
+
+-- sample batch process data (seed_batch_profile.sql)
+
+INSERT INTO batch_profile (batch_id, appearance, biodiesel_kg, glycerol_kg)
+SELECT batch_id, 'Dark brown, clear', 48.20, 5.10 FROM batch WHERE batch_code = 'UCO-26-0001'
+ON DUPLICATE KEY UPDATE appearance = VALUES(appearance), biodiesel_kg = VALUES(biodiesel_kg), glycerol_kg = VALUES(glycerol_kg);
+INSERT INTO batch_profile (batch_id, appearance, biodiesel_kg, glycerol_kg)
+SELECT batch_id, 'Light brown, slightly cloudy', NULL, NULL FROM batch WHERE batch_code = 'UCO-26-0002'
+ON DUPLICATE KEY UPDATE appearance = VALUES(appearance);
+
+INSERT IGNORE INTO batch_step (batch_id, step, temperature_c, time_min, molar_ratio, agitation_rpm, settling_h, resulting_ffa)
+SELECT batch_id, 'transesterification', 60.0, 90.0, 6.00, 600.0, 12.0, NULL FROM batch WHERE batch_code = 'UCO-26-0001';
+INSERT IGNORE INTO batch_step (batch_id, step, temperature_c, time_min, molar_ratio, agitation_rpm, settling_h, resulting_ffa)
+SELECT batch_id, 'esterification', 60.0, 60.0, 9.00, 500.0, NULL, 0.90 FROM batch WHERE batch_code = 'UCO-26-0002';
+
+INSERT IGNORE INTO batch_reagent (batch_id, step, reagent_id, amount)
+SELECT b.batch_id, 'transesterification', g.reagent_id, IF(g.reagent_kind = 'catalyst', 330.00, 11.00)
+  FROM batch b JOIN reagent g ON g.reagent_name IN ('KOH', 'Methanol') WHERE b.batch_code = 'UCO-26-0001';
+INSERT IGNORE INTO batch_reagent (batch_id, step, reagent_id, amount)
+SELECT b.batch_id, 'esterification', g.reagent_id, IF(g.reagent_kind = 'catalyst', 40.00, 14.00)
+  FROM batch b JOIN reagent g ON g.reagent_name IN ('H2SO4', 'Methanol') WHERE b.batch_code = 'UCO-26-0002';
+
+INSERT IGNORE INTO test_record (test_code, tested_batch_id, biodiesel_blend, test_result, test_unit, test_limit, limit_unit, limit_type, test_method,
+                                created_by, created_at, updated_at, recorded_at, parameter_id, standard_id)
+SELECT 'TR-26-00015', b.batch_id, 'B100', 0.21, '%', sp.limit_value, sp.unit, sp.limit_type, sp.method,
+       (SELECT created_by FROM test_record WHERE test_id = 1), NOW(), NOW(), NOW(), p.parameter_id, sp.standard_id
+  FROM batch b JOIN test_parameter p ON p.batch_field = 'post_ffa' JOIN standard_parameter sp ON sp.parameter_id = p.parameter_id
+ WHERE b.batch_code = 'UCO-26-0001' ORDER BY sp.standard_id LIMIT 1;
+UPDATE code_counters SET last_number = GREATEST(last_number, 15) WHERE counter_key = 'TR' AND year_code = 26;

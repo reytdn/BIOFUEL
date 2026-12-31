@@ -9,9 +9,9 @@ $modules = [
     ['Analytics',                         'Collection trends and performance across sites and time.',    'i-chart',      null],
     ['Logistics Operations',              'Bin pickups, and deliveries of released batches to pilot recipients.',        'i-truck',      'logistics.php'],
     ['Testing Records',                   'Lab results and FFA checks for each feedstock batch.',        'i-flask',      'testing-records.php'],
-    ['Reports Generation',                'Export traceability and accountability reports.',             'i-file-chart', null],
+    ['Reports Generation',                'Export traceability and accountability reports.',             'i-file-chart', 'reports.php'],
 ];
-$wide = ['Sales, Billing & Financial Records', 'Invoices, sales and financial records tied to every delivery.', 'i-wallet', null];
+$wide = ['Sales, Billing & Financial Records', 'Invoices, sales and financial records tied to every delivery.', 'i-wallet', 'accounts.php'];
 $moduleCount = count($modules) + 1;
 
 $shellTitle  = 'Dashboard';

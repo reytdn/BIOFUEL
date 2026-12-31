@@ -58,7 +58,7 @@
     paint($('#detail'), `
       <div class="d-head">
         <span class="d-code">${esc(p.code)}</span>${tag(p.status)}
-        <a class="open-report" href="reports.php?batch=${encodeURIComponent(p.code)}" title="Open the full report" aria-label="Open the full report of ${esc(p.code)}"><svg class="ic"><use href="#i-external"/></svg></a>
+        <a class="open-report" href="reports.php?batch=${encodeURIComponent(p.code)}" title="Open the full report" aria-label="Open the full report of ${esc(p.code)}"><svg class="ic"><use href="#i-popout"/></svg></a>
       </div>
       <div class="profile">${profileHtml(p)}</div>`);
   }

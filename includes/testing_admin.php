@@ -336,6 +336,51 @@ function record_batch_reading(int $userId, string $batchCode, string $field, flo
     ]);
 }
 
+/** Appearance, yields, and the two process steps with their reagents (batch_profile, batch_step, batch_reagent). Used by the admin's Edit Batch and the operator's Record process. */
+function write_batch_process(PDO $pdo, int $id, array $in): void
+{
+    $appearance = trim((string) ($in['appearance'] ?? ''));
+    if (mb_strlen($appearance) > 80) {
+        throw new ApiError('Appearance can be up to 80 characters.', 422);
+    }
+    $pdo->prepare('INSERT INTO batch_profile (batch_id, appearance, biodiesel_kg, glycerol_kg) VALUES (?, ?, ?, ?)
+                   ON DUPLICATE KEY UPDATE appearance = VALUES(appearance), biodiesel_kg = VALUES(biodiesel_kg), glycerol_kg = VALUES(glycerol_kg)')
+        ->execute([$id, $appearance ?: null, opt_number($in['biodiesel'] ?? '', 'Biodiesel', 100000), opt_number($in['glycerol'] ?? '', 'Glycerol', 100000)]);
+
+    // Process steps and the reagents each one used (batch_reagent).
+    $pdo->prepare('DELETE FROM batch_step WHERE batch_id = ?')->execute([$id]);
+    foreach (BATCH_STEPS as $x => $step) {
+        $values = [];
+        foreach (STEP_FIELDS as $key => [, $label, $max]) {
+            $raw = trim((string) ($in["{$x}_$key"] ?? ''));
+            if ($key === 'ratio') {
+                $raw = trim(preg_replace('/\s*:\s*1\s*$/', '', $raw));   // "6 : 1" -> 6
+            }
+            $values[] = opt_number($raw, $label, $max);
+        }
+        $used = [];
+        foreach (['catalyst', 'alcohol'] as $kind) {
+            $amount = opt_number($in["{$x}_{$kind}_amt"] ?? '', ucfirst($kind) . ' amount', 100000);
+            if ($amount === null) {
+                continue;
+            }
+            $g = row_of('SELECT reagent_id FROM reagent WHERE reagent_name = ? AND reagent_kind = ?', [(string) ($in["{$x}_$kind"] ?? ''), $kind]);
+            if (!$g) {
+                throw new ApiError("Choose the $kind.", 422);
+            }
+            $used[$g['reagent_id']] = $amount;
+        }
+        if (!$used && !array_filter($values, fn ($v) => $v !== null)) {
+            continue;
+        }
+        $cols = implode(', ', array_column(STEP_FIELDS, 0));
+        $pdo->prepare("INSERT INTO batch_step (batch_id, step, $cols) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")->execute([$id, $step, ...$values]);
+        foreach ($used as $reagent => $amount) {
+            $pdo->prepare('INSERT INTO batch_reagent (batch_id, step, reagent_id, amount) VALUES (?, ?, ?, ?)')->execute([$id, $step, $reagent, $amount]);
+        }
+    }
+}
+
 function save_batch(int $userId, array $in): string
 {
     $reason = need_reason($in);
@@ -379,46 +424,7 @@ function save_batch(int $userId, array $in): string
             throw new ApiError("The conversion date cannot be before the oil was collected ($collected).", 422);
         }
 
-        $appearance = trim((string) ($in['appearance'] ?? ''));
-        if (mb_strlen($appearance) > 80) {
-            throw new ApiError('Appearance can be up to 80 characters.', 422);
-        }
-        $pdo->prepare('INSERT INTO batch_profile (batch_id, appearance, biodiesel_kg, glycerol_kg) VALUES (?, ?, ?, ?)
-                       ON DUPLICATE KEY UPDATE appearance = VALUES(appearance), biodiesel_kg = VALUES(biodiesel_kg), glycerol_kg = VALUES(glycerol_kg)')
-            ->execute([$id, $appearance ?: null, opt_number($in['biodiesel'] ?? '', 'Biodiesel', 100000), opt_number($in['glycerol'] ?? '', 'Glycerol', 100000)]);
-
-        // Process steps and the reagents each one used (batch_reagent).
-        $pdo->prepare('DELETE FROM batch_step WHERE batch_id = ?')->execute([$id]);
-        foreach (BATCH_STEPS as $x => $step) {
-            $values = [];
-            foreach (STEP_FIELDS as $key => [, $label, $max]) {
-                $raw = trim((string) ($in["{$x}_$key"] ?? ''));
-                if ($key === 'ratio') {
-                    $raw = trim(preg_replace('/\s*:\s*1\s*$/', '', $raw));   // "6 : 1" -> 6
-                }
-                $values[] = opt_number($raw, $label, $max);
-            }
-            $used = [];
-            foreach (['catalyst', 'alcohol'] as $kind) {
-                $amount = opt_number($in["{$x}_{$kind}_amt"] ?? '', ucfirst($kind) . ' amount', 100000);
-                if ($amount === null) {
-                    continue;
-                }
-                $g = row_of('SELECT reagent_id FROM reagent WHERE reagent_name = ? AND reagent_kind = ?', [(string) ($in["{$x}_$kind"] ?? ''), $kind]);
-                if (!$g) {
-                    throw new ApiError("Choose the $kind.", 422);
-                }
-                $used[$g['reagent_id']] = $amount;
-            }
-            if (!$used && !array_filter($values, fn ($v) => $v !== null)) {
-                continue;
-            }
-            $cols = implode(', ', array_column(STEP_FIELDS, 0));
-            $pdo->prepare("INSERT INTO batch_step (batch_id, step, $cols) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")->execute([$id, $step, ...$values]);
-            foreach ($used as $reagent => $amount) {
-                $pdo->prepare('INSERT INTO batch_reagent (batch_id, step, reagent_id, amount) VALUES (?, ?, ?, ?)')->execute([$id, $step, $reagent, $amount]);
-            }
-        }
+        write_batch_process($pdo, $id, $in);
 
         foreach (['ffa' => ['ffa', 'Initial FFA'], 'moisture' => ['moisture', 'Moisture']] as $field => [$key, $label]) {
             $v = opt_number($in[$key] ?? '', $label, 100);

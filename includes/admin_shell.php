@@ -12,10 +12,10 @@ $navItems = [
     ['bin-monitoring',    'Bin Monitoring',       'i-trash',      'bin-monitoring.php'],
     ['testing-records',   'Testing Records',      'i-flask',      'testing-records.php'],
     ['logistics',         'Logistics Operations', 'i-truck',      'logistics.php'],
-    ['accounts-finances', 'Accounts & Finances',  'i-wallet',     null],
+    ['accounts-finances', 'Accounts & Billing',  'i-wallet',     'accounts.php'],
     ['donor-rewards',     'Donor Reward System',  'i-trophy',     'donor-rewards.php'],
-    ['analytics',         'Analytics',            'i-chart',      null],
-    ['reports',           'Reports Generation',   'i-file-chart', null],
+    ['analytics',         'Analytics',            'i-chart',      'analytics.php'],
+    ['reports',           'Reports Generation',   'i-file-chart', 'reports.php'],
 ];
 // Sits at the bottom of the drawer, apart from the standard modules.
 $navManageUsers = ['manage-users', 'Manage Users', 'i-users', 'user-management.php'];
@@ -41,6 +41,8 @@ $pendingTotal = $pending['requests'] + $pending['resets'];
   <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></symbol>
   <symbol id="i-file-chart" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M8 18v-2M12 18v-5M16 18v-3"/></symbol>
   <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7"/><path d="M12 17h.01"/></symbol>
   <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></symbol>
 </svg>
 
@@ -58,9 +60,17 @@ $pendingTotal = $pending['requests'] + $pending['resets'];
     <div class="account" id="account">
       <button class="icon-btn round" id="accountBtn" type="button" aria-label="Account menu" aria-haspopup="menu" aria-expanded="false"><svg class="ic"><use href="#i-chevron"/></svg></button>
       <div class="account-pop" id="accountPop" role="menu" hidden>
+        <?php if (!empty($shellFullMenu)): ?>
+        <button class="account-link menu-ic" type="button" role="menuitem" data-todo><svg class="ic"><use href="#i-users"/></svg>My Account</button>
+        <button class="account-link menu-ic" type="button" role="menuitem" data-todo><svg class="ic"><use href="#i-bell"/></svg>Notifications</button>
+        <a class="account-link menu-ic" href="../change-password.php" role="menuitem"><svg class="ic"><use href="#i-lock"/></svg>Settings</a>
+        <button class="account-link menu-ic" type="button" role="menuitem" data-todo><svg class="ic"><use href="#i-help"/></svg>Help and how it works</button>
+        <button class="logout-btn" type="button" role="menuitem" data-logout><svg class="ic"><use href="#i-logout"/></svg> Log out</button>
+        <?php else: ?>
         <p class="account-email"><b><?= h($admin['full_name']) ?></b><br><?= h($admin['code']) ?> &middot; <?= h($admin['email']) ?></p>
         <a class="account-link" href="../change-password.php" role="menuitem">Change password</a>
         <button class="logout-btn" type="button" role="menuitem" data-logout>Log out</button>
+        <?php endif; ?>
       </div>
     </div>
     <button class="icon-btn round" type="button" aria-label="Notifications"><svg class="ic"><use href="#i-bell"/></svg></button>
@@ -88,6 +98,7 @@ $pendingTotal = $pending['requests'] + $pending['resets'];
   <div class="shell-dialog" role="dialog" aria-modal="true" aria-labelledby="logoutTitle">
     <span class="shell-dialog-icon"><svg class="ic"><use href="#i-logout"/></svg></span>
     <h2 id="logoutTitle">Log out of BioLoop?</h2>
+    <?php if (!empty($shellFullMenu)): ?><p style="margin-top:8px;color:var(--muted)">You will need to sign in again to see your reports.</p><?php endif; ?>
     <form method="post" action="../logout.php" class="shell-dialog-actions">
       <input type="hidden" name="csrf" value="<?= h(csrf_token()) ?>">
       <button type="button" class="shell-btn shell-btn-cancel" data-logout-cancel>Cancel</button>

@@ -97,12 +97,12 @@
     },
     batch(id) {
       const b = batch(id);
-      const info = summary([['Stage', state.stages[b.stage]], ['Volume', `${num(b.liters)} L`], ['Last update', stamp(b.updated_at)]]);
+      const info = summary([['Stage', state.stages[b.stage]], ['Volume', `${num(b.liters * 0.915)} kg`], ['Last update', stamp(b.updated_at)]]);
       form(b.code, info + (b.stage === released() - 1 && !state.can_release ? '<p class="muted">The Admin gives final approval before release.</p>' : ''), b.stage < released() && !(b.stage === released() - 1 && !state.can_release) ? `Move to ${state.stages[b.stage + 1]}` : null, () => act({ action: 'batch_advance', id: b.id, stage: b.stage }));
     },
     stage(i) {
       const list = state.batches.filter((b) => b.stage === Number(i));
-      openModal(`<h2 id="modalTitle">${esc(state.stages[i])}</h2><ul class="rows">${list.map((b) => row('batch', b.id, 'flask', b.code, `${num(b.liters)} L`)).join('') || '<li class="empty">No batches in this stage.</li>'}</ul><div class="actions"><button type="button" class="btn soft" data-close>Close</button></div>`);
+      openModal(`<h2 id="modalTitle">${esc(state.stages[i])}</h2><ul class="rows">${list.map((b) => row('batch', b.id, 'flask', b.code, `${num(b.liters * 0.915)} kg`)).join('') || '<li class="empty">No batches in this stage.</li>'}</ul><div class="actions"><button type="button" class="btn soft" data-close>Close</button></div>`);
     },
     'batch-new'() {
       const pickups = state.pickups || [];
